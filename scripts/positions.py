@@ -605,7 +605,8 @@ def protocol_cases():
                R0_W, "", opts(), "movetime 300"),
         script("newgame_twice", ["ucinewgame", "position startpos moves d2d4", "ucinewgame", "position startpos moves e2e4",
                                  "go movetime 300"], START, "e2e4", opts(), "movetime 300"),
-        script("go_mated", ["position fen 6k1/5ppp/8/8/8/8/5PPP/1r4K1 w - - 0 1", "go infinite"], layers=False),
+        script("go_mated", ["position fen 6k1/5ppp/8/8/8/8/5PPP/1r4K1 w - - 0 1", "go infinite"],
+               "6k1/5ppp/8/8/8/8/5PPP/1r4K1 w - - 0 1", "", opts(), "infinite"),
     ]
 
 
