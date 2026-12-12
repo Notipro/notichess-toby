@@ -784,6 +784,36 @@ fn replay(s: &mut Session, sent: &[String]) -> Vec<String> {
     got
 }
 
+/// What the reference sends to every engine before its first case
+/// (docs/CONTRACT.md): once-only messages are said there.
+fn preamble(s: &mut Session) {
+    let defaults = [
+        ("White Rating", "0"),
+        ("Black Rating", "0"),
+        ("Rating Source", "FIDE"),
+        ("Time Control", "Classical"),
+        ("Display", "Standard"),
+        ("MultiPV", "500"),
+        ("UCI_ShowWDL", "true"),
+        ("Provisional Lines", "true"),
+        ("Deepening", "true"),
+        ("Move Evaluations", "Toby 2"),
+        ("Position Evaluation", "Toby 2"),
+        ("Base Time", "0"),
+        ("Increment", "-1"),
+    ];
+    s.send("uci");
+    s.until_prefix("uciok");
+    s.send("isready");
+    s.until_prefix("readyok");
+    for (n, v) in defaults {
+        s.send(&format!("setoption name {n} value {v}"));
+    }
+    s.send("position startpos");
+    s.send("go movetime 300");
+    s.until_prefix("bestmove");
+}
+
 fn parity(display: &str) {
     let Some((m, sf)) = real_env() else { return };
     let records = records(display);
@@ -809,6 +839,7 @@ fn parity(display: &str) {
             .filter_map(normalize)
             .collect();
         let mut s = Session::start(&[("TOBY_MODELS", &m), ("STOCKFISH", &sf)]);
+        preamble(&mut s);
         let got: Vec<String> = replay(&mut s, &sent)
             .iter()
             .filter_map(|l| normalize(l))
