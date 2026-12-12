@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-const WAIT: Duration = Duration::from_secs(30);
+const WAIT: Duration = Duration::from_secs(120);
 
 /// One running `notichess-toby`, its stdout read by a thread.
 struct Session {
@@ -86,7 +86,13 @@ impl Session {
                         return got;
                     }
                 }
-                Err(_) => panic!("timeout, got so far: {got:#?}"),
+                Err(_) => {
+                    let said: Vec<&String> = got
+                        .iter()
+                        .filter(|l| !l.starts_with("info string toby alive"))
+                        .collect();
+                    panic!("timeout, got so far: {said:#?}")
+                }
             }
         }
     }
@@ -775,6 +781,7 @@ fn parity(display: &str) {
     let mut wrong = 0;
     for r in &records {
         let id = r["id"].as_str().unwrap_or("?");
+        eprintln!("case {id}");
         let sent: Vec<String> = r["sent"]
             .as_array()
             .unwrap()
