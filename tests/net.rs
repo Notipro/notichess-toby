@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Network B: parity with the reference heads and children (`net.jsonl`),
-//! a batch of 32 against single passes, load errors.
+//! a batch of 32 against single passes, two threads at once, input and load
+//! errors.
 //!
 //! The network tests need the converted models in `$TOBY_MODELS`; without
 //! them they are skipped with a message, unless `TOBY_REQUIRE_MODEL=1`. With
@@ -13,7 +14,8 @@ mod common;
 use common::{fixtures, game_of};
 use notichess_toby::encoding::{encode, CONTEXT, PLANES};
 use notichess_toby::net::{
-    Device, Net, NetError, Tokens, BODY_FILE, META_FILE, POLICY_FILE, SUMMARY, VALUE_FILE,
+    Device, Net, NetError, Tokens, BODY_FILE, META_FILE, MOVE_FEATURES, POLICY_FILE, SUMMARY,
+    VALUE_FILE,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -499,6 +501,104 @@ fn net_is_send_and_sync() {
     shared::<Net>();
 }
 
+/// Body, masked heads and value head of one position.
+type Pass = (Vec<f32>, [f32; 3], [f32; 3]);
+
+fn one_pass(net: &Net, pos: &Position) -> Pass {
+    let tokens = net
+        .body(
+            &f32s_b64(&pos.encoding["planes_b64"]),
+            &f32s(&pos.encoding["extra"]),
+            1,
+        )
+        .expect("body");
+    let (logits, wdl) = run_heads(net, &tokens, 0, pos, "masked");
+    let value = net
+        .value(&tokens, &f32s(&pos.net["masked"]["summ"]))
+        .expect("value");
+    (logits, wdl, value[0])
+}
+
+/// Two threads through body, policy and value on the same `Net` at once
+/// give what one thread gives: to the bit on the CPU, within the tolerance
+/// on a GPU (one stream per thread).
+#[test]
+fn two_threads_at_once() {
+    let Some(net) = net() else { return };
+    let all = positions();
+    let (a, b) = (&all[..4], &all[4..8]);
+    let pass = |pos: &Position| one_pass(net, pos);
+    let alone: Vec<Pass> = all[..8].iter().map(pass).collect();
+    let together: Vec<Pass> = std::thread::scope(|s| {
+        let ta = s.spawn(|| a.iter().map(pass).collect::<Vec<_>>());
+        let tb = s.spawn(|| b.iter().map(pass).collect::<Vec<_>>());
+        let mut out = ta.join().expect("first thread");
+        out.extend(tb.join().expect("second thread"));
+        out
+    });
+    if DEVICE == Device::Cpu {
+        assert!(together == alone, "two threads differ from one");
+        return;
+    }
+    let mut gaps = Gaps::default();
+    for (pos, (two, one)) in all.iter().zip(together.iter().zip(&alone)) {
+        let id = pos.case["id"].as_str().unwrap_or_default();
+        compare_heads(
+            &mut gaps,
+            &two.0,
+            &two.1,
+            &log_softmax(&one.0),
+            &softmax(&one.1),
+            id,
+        );
+        gaps.add(
+            "value head W/D/L probabilities",
+            max_gap(&softmax(&two.2), &softmax(&one.2)),
+            Some(TOLERANCE.wdl),
+            id,
+        );
+    }
+    gaps.print("two threads against one");
+    assert!(gaps.failures.is_empty(), "{:#?}", gaps.failures);
+}
+
+/// Inputs of the wrong size or outside the graphs' domain are errors, never
+/// a pass (tract would stop the process on an index outside its axis).
+#[test]
+fn inputs_outside_the_domain() {
+    let Some(net) = net() else { return };
+    let input = |r: Result<(), NetError>| matches!(r, Err(NetError::Input { .. }));
+    let (planes, extra) = (vec![0.0; PLANES * 64], vec![0.0; CONTEXT]);
+    let body = |p: &[f32], e: &[f32], n| net.body(p, e, n).map(drop);
+    assert!(input(body(&planes[1..], &extra, 1)));
+    assert!(input(body(&planes, &extra[1..], 1)));
+    assert!(input(body(&planes, &extra, 2)));
+    assert!(input(body(&[], &[], 0)));
+    assert!(input(body(&planes, &extra, usize::MAX)));
+    let tokens = net.body(&planes, &extra, 1).expect("body");
+    let (fr, summ) = ([0.0; MOVE_FEATURES], [0.0; SUMMARY]);
+    let policy = |index, idx: &[i64], sqf: &[i64], sqt: &[i64]| {
+        let fr = fr.repeat(idx.len());
+        net.policy(&tokens, index, idx, sqf, sqt, &fr, &summ)
+            .map(drop)
+    };
+    assert!(policy(0, &[0, 67 * 64 - 1], &[0, 63], &[63, 0]).is_ok());
+    for (idx, sqf, sqt) in [(67 * 64, 0, 0), (-1, 0, 0), (0, 64, 0), (0, 0, -1)] {
+        assert!(
+            input(policy(0, &[idx], &[sqf], &[sqt])),
+            "{idx} {sqf} {sqt}"
+        );
+    }
+    assert!(input(policy(1, &[0], &[0], &[0])));
+    assert!(input(policy(0, &[0, 1], &[0], &[0, 1])));
+    assert!(input(policy(0, &[], &[], &[])));
+    assert!(input(
+        net.policy(&tokens, 0, &[0], &[0], &[0], &fr[1..], &summ)
+            .map(drop)
+    ));
+    assert!(input(net.value(&tokens, &[0.0; SUMMARY + 1]).map(drop)));
+}
+
 // ---- load errors (no model needed)
 
 /// An empty folder of this test's own, removed by the caller.
@@ -517,24 +617,27 @@ fn sha256(bytes: &[u8]) -> String {
 }
 
 /// A model folder whose three graphs are `graph`, each with its `.sha256`
-/// and the meta listing `listed` (None: the real digest) for every graph.
-fn fake_models(dir: &Path, graph: &[u8], listed: Option<&str>) {
+/// file listing `in_file` and the meta listing `in_meta` (None: the real
+/// digest); returns the meta written.
+fn fake_models(dir: &Path, graph: &[u8], in_file: Option<&str>, in_meta: Option<&str>) -> Value {
     let digest = sha256(graph);
-    let listed = listed.unwrap_or(&digest);
+    let (in_file, in_meta) = (in_file.unwrap_or(&digest), in_meta.unwrap_or(&digest));
     for file in [BODY_FILE, POLICY_FILE, VALUE_FILE] {
         std::fs::write(dir.join(file), graph).expect("graph");
         std::fs::write(
             dir.join(format!("{file}.sha256")),
-            format!("{listed}  {file}\n"),
+            format!("{in_file}  {file}\n"),
         )
         .expect("sha256");
     }
     let meta = serde_json::json!({
         "input_format_used": 1, "E": 8, "option": "C", "source_file": "toby2_b.pt",
-        "source_sha256": "0", "onnx": {"graphs": {
-            "body": {"sha256": listed}, "policy": {"sha256": listed}, "value": {"sha256": listed}}},
+        "source_sha256": "0", "NF": 7, "NS": 6, "NX": 36, "NSIDE": 12,
+        "wdl_order": ["loss", "draw", "win"], "onnx": {"graphs": {
+            "body": {"sha256": in_meta}, "policy": {"sha256": in_meta}, "value": {"sha256": in_meta}}},
     });
     std::fs::write(dir.join(META_FILE), meta.to_string()).expect("meta");
+    meta
 }
 
 /// The load error for `dir`, whose message must not name the folder.
@@ -557,13 +660,60 @@ fn empty_folder() {
     std::fs::remove_dir_all(&dir).expect("cleanup");
 }
 
+/// A wrong digest in the `.sha256` file, then in the meta only: each is
+/// the one the error expects.
 #[test]
 fn wrong_sha256() {
-    let dir = scratch("sha256");
-    fake_models(&dir, b"not a graph", Some("0".repeat(64).as_str()));
+    let bad = "0".repeat(64);
+    for (in_file, in_meta) in [(Some(bad.as_str()), None), (None, Some(bad.as_str()))] {
+        let dir = scratch("sha256");
+        fake_models(&dir, b"not a graph", in_file, in_meta);
+        let err = load_error(&dir);
+        assert!(
+            matches!(&err, NetError::Checksum { file, expected, .. }
+                if file == BODY_FILE && *expected == bad),
+            "{err:?}"
+        );
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+}
+
+/// Sizes of the meta that are not the port's.
+#[test]
+fn meta_of_another_network() {
+    let edits = [
+        ("NF", serde_json::json!(8)),
+        ("NS", serde_json::json!(7)),
+        ("NX", serde_json::json!(35)),
+        ("NSIDE", serde_json::json!(13)),
+        ("wdl_order", serde_json::json!(["win", "draw", "loss"])),
+    ];
+    for (key, value) in edits {
+        let dir = scratch("meta");
+        let mut meta = fake_models(&dir, b"not a graph", None, None);
+        meta[key] = value;
+        std::fs::write(dir.join(META_FILE), meta.to_string()).expect("meta");
+        let err = load_error(&dir);
+        assert!(
+            matches!(&err, NetError::Meta { file, .. } if file == META_FILE),
+            "{key}: {err:?}"
+        );
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+}
+
+/// The value graph in the body's place, digests recomputed: its inputs are
+/// not the body's.
+#[test]
+fn graph_with_other_inputs() {
+    let Some(models) = models_dir() else { return };
+    let dir = scratch("inputs");
+    let graph = std::fs::read(models.join(VALUE_FILE)).expect("value graph");
+    fake_models(&dir, &graph, None, None);
     let err = load_error(&dir);
     assert!(
-        matches!(&err, NetError::Checksum { file, .. } if file == BODY_FILE),
+        matches!(&err, NetError::Graph { file, reason }
+            if file == BODY_FILE && reason.contains("expected [\"planes\", \"extra\"]")),
         "{err:?}"
     );
     std::fs::remove_dir_all(&dir).expect("cleanup");
@@ -580,7 +730,7 @@ fn truncated_graph() {
         Some(bytes) => bytes[..bytes.len() / 2].to_vec(),
         None => b"\x08\x07\x12\x05torch\x3a".to_vec(),
     };
-    fake_models(&dir, &graph, None);
+    fake_models(&dir, &graph, None, None);
     let err = load_error(&dir);
     assert!(matches!(err, NetError::Graph { .. }), "{err:?}");
     std::fs::remove_dir_all(&dir).expect("cleanup");
