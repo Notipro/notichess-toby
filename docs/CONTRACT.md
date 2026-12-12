@@ -85,7 +85,7 @@ is a directory of JSON Lines files, one object per case, joined on `id`:
 | `encoding.jsonl` | `id`, `input_format`, `transform`, `planes_b64` (f32 little endian, `[112,8,8]` flattened as the reference tensor), `extra` (36 numbers for the root), `extra_child` (36 numbers as the children get them: ratings and clocks swapped) |
 | `vocab.jsonl` | `id`, `moves`: list of `{uci, idx, sqf, sqt}` in legal order, after `castle_fix` |
 | `net.jsonl` | `id`, `masked` and `valued`: `{fr_b64, summ, logits, wdl}` (inputs given to the heads and their outputs), `child_wdl` (value head on the children, masked) |
-| `stockfish.jsonl` | `id`, `pass` (1 or 2), `sent` (commands exactly as written to Stockfish), `received` (raw lines), `nodes`, `searchmoves`, `values` (UCI move to cp, side to move, mate = ±10000) |
+| `stockfish.jsonl` | `id`, `engine` (which Stockfish process of the reference run: `main`, `spec`, `spec3`, ...), `seq` (order of the search on that engine, from 0 at its launch), `pass` (1 or 2), `sent` (commands exactly as written to Stockfish since the previous search on that engine; the launch lines are in the record with `seq` 0), `received` (raw lines), `nodes`, `legal` (number of legal moves), `searchmoves`, `values` (**list** of `[uci, cp]` pairs in the order the reference holds them, that is Stockfish's MultiPV order: ties are broken by this order; side to move, mate = ±10000) |
 | `dump.jsonl` | the reference `TOBY2_DUMP` lines, with `id` added |
 | `uci_<display>.jsonl` | `id`, `sent`, `received`, for display `standard`, `full`, `chessbase`, `nibbler` |
 | `level.jsonl` | `id`, the `toby level` command sent, `received` |
@@ -93,7 +93,10 @@ is a directory of JSON Lines files, one object per case, joined on `id`:
 Plus `math.json` (grids of inputs and outputs for every formula of
 `src/math.rs`) and `rating.json` (conversions per source and rating,
 `side_ratings` cases). Numbers are written by Python (`repr`, shortest
-round trip); tests compare numbers, never text.
+round trip); tests compare numbers, never text. Wherever the reference relies
+on the insertion order of a dict (ties broken by `max`, stable `sorted`), the
+fixture writes a list of pairs, never an object, and the port keeps that
+order (no `BTreeMap` or `HashMap` for these values).
 
 Volatile output is removed before writing and before comparing, by the same
 rule on both sides: lines starting with `info string toby timing` and
