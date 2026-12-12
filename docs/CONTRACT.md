@@ -64,9 +64,38 @@ TorchScript exporter (`dynamo=False`). Names of inputs and outputs are fixed:
   source `.pt`.
 - The export script checks each graph against the PyTorch module on probe
   inputs, batch 1 and batch 32, and fails above 1e-4 absolute; it prints the
-  measured maximum.
-- The level model (`toby2_level.pt`) is converted the same way; its files and
-  inputs are added here by lot 1b.
+  measured maximum. The body's raw tokens are the exception: the summation
+  order alone moves them by about 1e-3 (PyTorch at batch 32 against PyTorch at
+  batch 1), so their bound is twice that variation, measured in the same run,
+  and the body is held to the network tolerances below through the policy
+  graph (body then heads in onnxruntime against PyTorch). The maxima and the
+  bounds are in the meta files.
+- The level model (`nets/toby2_level.pt` of the reference, sha256
+  `6e83ce50c7d688847f5ad8be5c855c2638b6b678004b617ec70e8a639bb7f6ce`,
+  `toby2net/levelgen.py`, form `bilinear`) becomes one graph for one position,
+  with `toby2_level.onnx.sha256` and `toby2_level.meta.json` (its meta: anchor
+  ratings, loss bins, grid, sizes, the measured check maxima):
+
+| File | Inputs | Outputs |
+|---|---|---|
+| `toby2_level.onnx` | `base` f32 `[L,A]`, `xf` f32 `[L,1024A]`, `xt` f32 `[L,1024A]`, `xm` f32 `[1,1024A]`, `rbf` f32 `[K,12]`, `ctx` f32 `[1,7]` | `move_logits` f32 `[K,L]`, `loss_logp` f32 `[K,8]` |
+
+- `L` (legal moves) and `K` (ratings asked) are symbolic; `A` is the number of
+  anchors. The host builds the inputs as `levelgen.Base.run` and
+  `levelgen.student` do: for each anchor rating a (1600 and 2400), network B
+  at mover = opponent = a, the cadence, over the board, base time, increment
+  and both clocks unknown (`side_inputs(None, None, None, None, cadence,
+  "otb")`); `base` = B's
+  values-masked logits of the legal moves (grid entry + `vhead`; the policy
+  graph's `logits` may be used: its `vpath` term is the same for every move of
+  a position, which no log-softmax sees), `xf` / `xt` = B's tokens at the
+  moves' transformed from / to squares, `xm` = the mean of the 64 tokens,
+  anchors concatenated in their order; `rbf` = `model.rating_rbf` of the
+  ratings asked (the 73 of the grid, or the `dist` rating); `ctx` =
+  `levelgen.ctx_vec` (its entropy: that of B's masked policy at the anchor
+  nearest 2000, the first one on a tie). Outputs: `LevelGen.move_logits` (the host takes the
+  log-softmax over L) and `LevelGen.loss_logits` (log-probabilities of the
+  loss bins). The graph is checked like the others (several L, K 1 and 73).
 
 ### `src/net.rs` API (lot 3 writes it, lots 5 and 7 use it)
 
@@ -100,9 +129,13 @@ Full sets in `$TOBY_FIXTURES` on the server and in `fixtures/` (ignored by
 git); a small subset with the same format in `tests/fixtures/` (committed,
 under 5 MB), so the CI checks every layer without the server.
 
-Sets: `e2e` (about 2,000 positions from public games), `limits` (about 300
-hand-made edge cases), `net` (about 5,000 positions, network only). Each set
-is a directory of JSON Lines files, one object per case, joined on `id`:
+Sets: `e2e` (about 2,000 positions from public games, and 1,000 `toby level`
+commands), `limits` (about 300 hand-made edge cases, and the `toby level`
+errors and edge values), `net` (about 5,000 positions, network only). The
+games are the first games of two files pinned by sha256 in
+`scripts/positions.py` (Lichess, January 2013, CC0; The Week in Chess 1500);
+only positions and moves are kept. Each set is a directory of JSON Lines
+files, one object per case, joined on `id`:
 
 | File | One object |
 |---|---|
@@ -111,10 +144,98 @@ is a directory of JSON Lines files, one object per case, joined on `id`:
 | `encoding.jsonl` | `id`, `input_format`, `transform`, `planes_b64` (f32 little endian, `[112,8,8]` flattened as the reference tensor), `extra` (36 numbers for the root), `extra_child` (36 numbers as the children get them: ratings and clocks swapped) |
 | `vocab.jsonl` | `id`, `moves`: list of `{uci, idx, sqf, sqt}` in legal order, after `castle_fix` |
 | `net.jsonl` | `id`, `masked` and `valued`: `{fr_b64, summ, logits, wdl}` (inputs given to the heads and their outputs), `child_wdl` (value head on the children, masked) |
-| `stockfish.jsonl` | `id`, `engine` (which Stockfish process of the reference run: `main`, `spec`, `spec3`, ...), `seq` (order of the search on that engine, from 0 at its launch), `pass` (1 or 2), `sent` (commands exactly as written to Stockfish since the previous search on that engine; the launch lines are in the record with `seq` 0), `received` (raw lines), `nodes`, `legal` (number of legal moves), `searchmoves`, `values` (**list** of `[uci, cp]` pairs in the order the reference holds them, that is Stockfish's MultiPV order: ties are broken by this order; side to move, mate = ±10000) |
+| `stockfish.jsonl` | `id`, `engine` (which Stockfish process of the reference run: `<process>/<role>`, role `main`, `spec`, `spec3`, ...), `seq` (order of the search on that engine, from 0 at its launch), `pass` (1 or 2), `sent` (commands exactly as written to Stockfish since the previous search on that engine; the launch lines are in the record with `seq` 0), `received` (raw lines), `nodes`, `legal` (number of legal moves), `searchmoves`, `values` (**list** of `[uci, cp]` pairs in the order the reference holds them, that is Stockfish's MultiPV order: ties are broken by this order; side to move, mate = ±10000) |
 | `dump.jsonl` | the reference `TOBY2_DUMP` lines, with `id` added |
 | `uci_<display>.jsonl` | `id`, `sent`, `received`, for display `standard`, `full`, `chessbase`, `nibbler` |
 | `level.jsonl` | `id`, the `toby level` command sent, `received` |
+
+What `scripts/golden.py` adds to these objects (never removes):
+
+- `cases`: `tags` (how the case was drawn); `net` set: `values` (synthetic
+  Stockfish values, pairs, or null); `limits`: `script` (raw UCI lines sent
+  instead of options, position and go; `options` and `go` then give the state
+  they leave). Every engine process starts with a preamble, before any case
+  and identical for all: `uci`, `isready`, every option of
+  `positions.DEFAULT_OPTIONS` in its order, `position startpos`,
+  `go movetime 300` (once-only messages are said there; a port replays it to
+  be in the same state). Before every case the harness then sends every
+  option of `options`, `ucinewgame`, `isready`, the position (`position
+  startpos` when `root_fen` is the standard start), then `go`; `go infinite`
+  gets `stop` after the final block, or after `info string toby deepened`
+  when Deepening runs. A `limits` script gets the default options, its lines,
+  then `isready`. Clocked cases have a time budget under 0.4 s or of at least
+  59.85 s, so the answer never depends on the machine's speed. The reference
+  runs on Linux: its output is the Linux one (version `2.0`, not
+  `2.0-macos.2`; no `Metal` value of `Network Device`), and the port imitates
+  it.
+- `board`: `ply`, `insufficient_material`, `game_over`, `ep` (lc0's en passant
+  file per history step, or null), `terminal` (legal moves whose child, taken
+  without its move stack as `T2Children` does, is `checkmate` or `game_over`).
+- `encoding`: `E`, `Eo`, `side`, `side_child` (the 12 side inputs).
+- `vocab`: `vi`, the move's index in the 4,352 vocabulary.
+- `net`: `E`, `Eo`; `masked` and `valued` also hold `logp` and `wdl_prob`
+  (`Toby2Net.heads`, the host's answer); `valued.values` (pairs; `valued` is
+  null without values); `child_wdl` is a list of `[uci, [loss, draw, win]]`
+  for the child's side to move: in `e2e` and `limits` the engine's own
+  (`evals2` of the dump, its batches, terminal moves left out), in `net` the
+  two most probable masked moves through `Toby2Net.child_wdl`.
+- `stockfish`: `engine` names one Stockfish process across the whole set,
+  `<process>/<role>` (several reference engines run in parallel, each with its
+  own `main`, `spec`, `level`, `review-<k>`); `role` and `process` (the
+  reference engine process) are also given apart; `fen`, `used` (false for a
+  speculative search whose moves were not the final candidates). Every search
+  of every Stockfish process is in the set, so each `engine` replays from its
+  `seq` 0 in order (the merge stops on a hole: a failed case closes its
+  engine). The `values` are what `StockfishCalc` returned; the harness checks
+  that they give back the dump's values, in its order. A case one of whose
+  searches printed past three seconds (a `currmove` line, or `time` above
+  2,900: Stockfish may then reprint the MultiPV lines of an unfinished
+  iteration, which can change the order and the nodes read) is retried, then
+  left out. Records
+  with `id` `startup` belong to no case: the search each engine makes at its
+  start (`toby_uci.preload_lc0`: Stockfish warmed up on the start position,
+  20,000 nodes), the first one of its `level` process; they carry no `used`.
+- `dump`: `seq`, the line's order in the case (the root search, then
+  Deepening's searches and its `deepened` line).
+- `uci_standard`: also `limits-protocol-handshake` (`uci`, `isready` of a new
+  engine).
+- `level`: `kind` (`single` or `batch`), `options`, `items` (`root_fen`,
+  `moves`, `command`), `sent`, `received`, `detail` (per item: `lines`, the
+  received lines that answer it; `error: true` when they are an error; else
+  `levelgen.GenService.move` at full precision: `cadence`, `best`, `played`,
+  `curve`, `move`, `loss`, `dist` as pairs, `p_played`). In a batch,
+  `toby_uci` answers a command it cannot parse when it arrives (its error and
+  end lines come before every other answer of the batch), and the others at
+  the batch's end, in command order, each with its own end line.
+- Next to the files: `failures.jsonl` (cases left out, and why), and at the
+  root `sources.json`, `run.json` (versions, durations, the harness's own
+  checks), `progress.txt`.
+
+The Stockfish bookkeeping follows the order in which cases reached each
+engine process: which process ran a search, its `seq`, and the `setoption`,
+`ucinewgame` and `isready` lines python-chess sends only when its state
+changes. A port's commands compare within the same sequence of searches on
+one process; everything else is the same for any number of parallel engines.
+The commands (`--out` is a new directory: a partial run, `--limit`, `--set`
+or `--ci-subset`, refuses `$TOBY_FIXTURES`):
+
+- full sets: `golden.py --out <dir> --jobs 3 --threads 2` (through
+  `pnpm toby:distant --reference --depot <port> -- --jobs 3 --threads 2`,
+  which gives `--out` and publishes `full`);
+- committed subset: `golden.py --out <dir> --set math,rating,limits,e2e,net
+  --ci-subset --jobs 1 --threads 2`, then `<dir>/ci` copied to
+  `tests/fixtures/`. It is not cut out of the full set but run whole on one
+  engine, so its Stockfish sequences are complete too. Its cases
+  (`golden.ci_selection`): the first case of every `limits` family, protocol
+  scripts, a `go infinite` with its `deepened` block, every `limits` level
+  command (errors and both batches), the first `e2e` and `net` cases and
+  `e2e` level commands; under 5 MB, or the run stops.
+
+`run.json` records the pinned environment the run checked before anything
+else (it stops on any difference): sha256 of the reference's key files and of
+network B, of the Stockfish binary (`0f83d24c…`, from the archive of
+NotiChess's engine catalogue) and its `id name`, the torch, numpy and chess
+versions.
 
 Plus `math.json` (grids of inputs and outputs for every formula of
 `src/math.rs`) and `rating.json` (conversions per source and rating,
@@ -127,14 +248,18 @@ order (no `BTreeMap` or `HashMap` for these values).
 Volatile output is removed before writing and before comparing, by the same
 rule on both sides: lines starting with `info string toby timing` and
 `info string toby alive`, and the `timings` key of the dump and of the path
-line.
+line; in `info` lines that are not `info string`, the `time` and `nps` pairs
+(key and value). In Stockfish's `received`: the `time`, `nps` and `hashfull`
+pairs (hashfull is printed after one second only) and the lines with
+`currmove` (printed after three seconds only).
 
 ## Tolerances
 
 | Layer | Rule |
 |---|---|
-| board, encoding, vocab, rating, Stockfish parsing and commands | identical |
+| board, encoding planes (`planes_b64`, `input_format`, `transform`), vocab, rating, Stockfish parsing and commands | identical |
 | formulas (`math.json`) | 1e-12 absolute, f64 |
+| encoding `extra` and `extra_child` (rating features and side inputs), value features `fr` and `summ`: f32 through transcendental functions | 1e-6 absolute |
 | network on CPU | probabilities 1e-4 absolute and 5e-4 in log above 1e-6; WDL 1e-4 |
 | end to end | same candidates, valued moves and best move on at least 99.5 % of the positions, every difference explained by a tie within the network tolerance |
 | GPU (Metal, CUDA) | probabilities 1e-3 absolute |
