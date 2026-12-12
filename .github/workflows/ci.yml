@@ -27,6 +27,9 @@ jobs:
       # rust-toolchain.toml pins the toolchain; rustup installs it on first use.
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
+      # The CUDA runtime of the network builds without the toolkit (cudarc
+      # loads the libraries at run time, its version is a cargo feature).
+      - run: cargo clippy --locked --features cuda --all-targets -- -D warnings
       - name: THIRD-PARTY-NOTICES is up to date
         run: |
           python3 scripts/third_party_notices.py > THIRD-PARTY-NOTICES
@@ -45,3 +48,9 @@ jobs:
       # The committed fixtures (tests/fixtures) always run; the model tests
       # run once the model release exists (lot 8 makes them mandatory).
       - run: cargo test --locked --release
+      # The Metal runtime of the network (src/net.rs) only builds on macOS;
+      # it runs on a Mac with the model, not here.
+      - if: runner.os == 'macOS'
+        run: cargo build --locked --release --features metal --all-targets
+      - if: runner.os == 'macOS'
+        run: cargo clippy --locked --features metal --all-targets -- -D warnings
