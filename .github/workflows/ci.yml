@@ -45,3 +45,7 @@ jobs:
       # The committed fixtures (tests/fixtures) always run; the model tests
       # run once the model release exists (lot 8 makes them mandatory).
       - run: cargo test --locked --release
+      # The Metal runtime of the network (src/net.rs) only builds on macOS;
+      # it runs on a Mac with the model, not here.
+      - if: runner.os == 'macOS'
+        run: cargo build --locked --release --features metal --all-targets

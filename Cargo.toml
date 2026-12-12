@@ -7,13 +7,24 @@ license = "AGPL-3.0-only"
 description = "Rust port of Toby 2 (Yosha Iglesias), a UCI engine that predicts human moves"
 publish = false
 
-[dependencies]
-tract-onnx = "=0.23.10"
+[features]
+# GPU runtimes of tract (src/net.rs): Device::Metal and Device::Cuda need them.
+metal = ["dep:tract-metal"]
+cuda = ["dep:tract-cuda"]
 
-[dev-dependencies]
+[dependencies]
+serde = { version = "=1.0.229", features = ["derive"] }
 # float_roundtrip: the reference fixtures are compared to the bit, and the
 # default parser can read a 17-digit float one ulp off.
 serde_json = { version = "=1.0.149", features = ["float_roundtrip"] }
+sha2 = { version = "=0.11.3", default-features = false }
+# cuda-12080: the CUDA of the server's image (12.8), not tract's default 13.0,
+# which asks for a driver of CUDA 13 at least.
+tract-cuda = { version = "=0.23.10", optional = true, default-features = false, features = ["cuda-12080"] }
+# multithread-mm: the matrix products on several threads (Net::load's `threads`).
+tract-linalg = { version = "=0.23.10", features = ["multithread-mm"] }
+tract-metal = { version = "=0.23.10", optional = true }
+tract-onnx = "=0.23.10"
 
 [profile.release]
 strip = true
