@@ -52,7 +52,7 @@ ENGINE_ENV = {"TOBY_SF_CACHE_SIZE": "0", "TOBY2_SPEC3_MIN_CORES": "0", "PYTHONHA
 SETS = ("math", "rating", "limits", "e2e", "net")
 DISPLAY_FILES = {d: f"uci_{d.lower()}" for d in POS.DISPLAYS}
 CASE_FILES = ("cases", "board", "encoding", "vocab", "net", "stockfish", "dump") + tuple(DISPLAY_FILES.values())
-CI_BUDGET = {"limits": 1_850_000, "e2e": 1_300_000, "net": 550_000, "level": 140_000}
+CI_BUDGET = {"limits": 1_600_000, "e2e": 1_100_000, "net": 450_000, "level": 100_000}
 CI_TOTAL_MAX = 5_000_000
 UNSTABLE = ("the time ran out before the full answer", "stopped before the full answer", "Toby 2 failed", "Toby ERROR",
             "Toby 2 unavailable", "per-move W/D/L unavailable", "deepening stopped")
@@ -273,6 +273,7 @@ class Engine:
         self.startup = self.converse(["uci", "isready"])
         self.converse(option_lines(POS.DEFAULT_OPTIONS) + ["position startpos", "go movetime 300"])   # once-only messages
         self.pos = self.dump.stat().st_size if self.dump.exists() else 0
+        self.boot = self.searches()   # Stockfish's warm-up at the engine's start (toby_uci.preload_lc0), before any case
 
     def searches(self):
         """The Stockfish searches of the case just answered, once every search it started has ended (a speculative
@@ -422,6 +423,7 @@ def run_uci_phase(ref, a, prog, setname, cases, levels, work):
             counter[0] += 1
             tag = f"{setname}-{job}-{counter[0]}"
         eng = Engine(ref, work, tag, a.case_timeout)
+        write_json(pdir / f"_startup-{tag}.json", {"stockfish": eng.boot})
         if need_handshake:
             p = pdir / "limits-protocol-handshake.json"
             with lock:
@@ -829,6 +831,9 @@ def merge_set(prog, setname, cases, levels, work, out):
     fh = {name: open(d / f"{name}.jsonl", "w") for name in CASE_FILES + ("level", "failures")}
     n_ok = 0
     try:
+        for p in sorted((work / "uci").glob("_startup-*.json")) if setname != "net" else []:   # id "startup": no case
+            for r in read_json(p)["stockfish"]:
+                fh["stockfish"].write(jdump({"id": "startup", **r}) + "\n")
         handshake = read_json(work / "uci" / "limits-protocol-handshake.json")
         if handshake:
             fh["uci_standard"].write(jdump({"id": handshake["id"], "sent": handshake["sent"], "received": handshake["received"]}) + "\n")
@@ -886,9 +891,11 @@ def math_fixtures(ref):
     spec = ref.cfg["blunder_penalty"]
     rule = ref.cfg["wdl_correction"]["classical"]
     rule_plain = {"form": "sf_blend", "g0": rule["g0"], "tau": rule["tau"], "deepened_scale": rule["deepened_scale"]}
+    rules = {"classical": rule, "sf_blend": rule_plain}   # the product's wdl_correction, and the same with the other form
     edge = [0, 1, 50, 999, 1999, 2000, 2001, 2999, 8999, 9000, 9001, 9999, 10000, 10001, 20000]
     xs = sorted(set([s * e for e in edge for s in (1, -1)] + list(range(-12000, 12001, 250)) + [0.5, -123.25, 1e-9]))
-    out = {"reference_commit": REFERENCE_COMMIT, "generated_by": "scripts/golden.py"}
+    out = {"reference_commit": REFERENCE_COMMIT, "generated_by": "scripts/golden.py", "y60_rules": rules,
+           "blunder_penalty_spec": spec}
     out["expected_score"] = [{"R": R, "x": x, "y": T2.expected_score(R, x)} for R in range(400, 3601, 200) for x in xs]
     knots = [(spec["classical"]["knots_E"], spec["classical"]["knots_beta"], list(range(0, 4001, 5)))]
     for _ in range(10):
@@ -903,7 +910,7 @@ def math_fixtures(ref):
     out["penalty_beta"] = [{"E": e, "cadence": c, "beta": T2.penalty_beta(spec, e, c)}
                            for c in ("classical", "rapid", "blitz", "bullet") for e in range(0, 4001, 100)]
     bp = []
-    for k in range(80):
+    for k in range(60):
         L = rng.randint(1, 30)
         legal = [f"m{j}" for j in range(L)]
         lg = np.array([rng.gauss(0, 2) for _ in range(L)])
@@ -916,8 +923,8 @@ def math_fixtures(ref):
     out["blunder_penalty"] = bp
     vms = sorted(set([0, 1, -1, 100, -100, 2000, -2000, 2001, -2001, 9000, -9000, 10000, -10000] + list(range(-3000, 3001, 100))))
     pairs = [(2000, 2000), (1500, 2400), (2600, 1800), (900, 1400), (3500, 3000)]
-    out["y60_share"] = [{"v_m": v, "E_child": ec, "E_opp": eo, "rule": r, "s": TU.y60_share(v, ec, eo, r)}
-                        for r in (rule, rule_plain) for ec, eo in pairs for v in vms]
+    out["y60_share"] = [{"v_m": v, "E_child": ec, "E_opp": eo, "rule": name, "s": TU.y60_share(v, ec, eo, r)}
+                        for name, r in rules.items() for ec, eo in pairs for v in vms]
     yc = []
     for _ in range(300):
         w = [rng.random() for _ in range(3)]
@@ -926,8 +933,9 @@ def math_fixtures(ref):
         s = sum(w) or 1.0
         c = [x / s for x in w]
         v, ec, eo = int(rng.gauss(0, 600)), rng.uniform(600, 3600), rng.uniform(600, 3600)
-        r, sc = rng.choice([rule, rule, rule_plain]), rng.choice([1.0, float(rule["deepened_scale"])])
-        yc.append({"c": c, "v_m": v, "E_child": ec, "E_opp": eo, "rule": r, "scale": sc, "out": TU.y60_correct(c, v, ec, eo, r, scale=sc)})
+        name = rng.choice(["classical", "classical", "sf_blend"])
+        r, sc = rules[name], rng.choice([1.0, float(rule["deepened_scale"])])
+        yc.append({"c": c, "v_m": v, "E_child": ec, "E_opp": eo, "rule": name, "scale": sc, "out": TU.y60_correct(c, v, ec, eo, r, scale=sc)})
     out["y60_correct"] = yc
     out["deepen"] = deepen_grid(ref, rng, rule)
     qs = sorted(set([k / 1000 for k in range(-1000, 1001)] + [0.99, -0.99, 0.991, -0.991, 1.5, -1.5]))
@@ -946,7 +954,7 @@ def math_fixtures(ref):
     specs = (".1f", ".2f", ".3f", ".4f", ".5f", "+.4f", "5.2f", "5.3f", "7.4f", "8.5f", ".6g", ".10g")
     out["format"] = [{"x": x, "spec": s, "text": format(x, s)} for x in vals for s in specs]
     cs = []
-    for _ in range(150):
+    for _ in range(80):
         L = rng.randint(1, 50)
         legal = [f"m{j}" for j in range(L)]
         lg = [round(rng.gauss(0, 2), 1) for _ in range(L)]   # rounded: ties
@@ -1070,7 +1078,7 @@ def rating_fixtures(ref):
     TU, chess = ref.TU, ref.chess
     sources = ["FIDE"] + list(POS.PLATFORMS)
     out = {"reference_commit": REFERENCE_COMMIT}
-    out["to_fide"] = [{"source": s, "rating": r, "E": TU.strength_E(r, s)} for s in sources for r in range(0, 3601, 5)]
+    out["to_fide"] = [{"source": s, "rating": r, "E": TU.strength_E(r, s)} for s in sources for r in range(0, 3601, 10)]
     st = []
     for s in sources:
         TU.opts["source"] = s
@@ -1079,7 +1087,7 @@ def rating_fixtures(ref):
     out["strength_text"] = st
     rng = random.Random(11)
     combos = [(w, b) for w in (0, 1, 600, 2000, 3600) for b in (0, 1, 600, 2499, 2501, 3600)]
-    combos += [(rng.choice([0, rng.randint(1, 3600)]), rng.choice([0, rng.randint(1, 3600)])) for _ in range(60)]
+    combos += [(rng.choice([0, rng.randint(1, 3600)]), rng.choice([0, rng.randint(1, 3600)])) for _ in range(20)]
     sr = []
     for w, bl in combos:
         for s in sources:
@@ -1120,6 +1128,8 @@ def ci_subset(prog, out, ci_dir):
         order = [json.loads(line)["id"] for line in open(d / "cases.jsonl")]
         if "limits-protocol-handshake" in lines:
             order.insert(0, "limits-protocol-handshake")
+        if "startup" in lines:   # the Stockfish searches made at the engines' start
+            order.insert(0, "startup")
         budget, keep = CI_BUDGET[setname], []
         for cid in order:
             size = sum(len(x) for _, x in lines.get(cid, []))

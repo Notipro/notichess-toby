@@ -140,7 +140,10 @@ What `scripts/golden.py` adds to these objects (never removes):
 - `stockfish`: `process` (the reference engine process; `engine` and `seq` are
   counted per process), `fen`, `used` (false for a speculative search whose
   moves were not the final candidates). The `values` are what `StockfishCalc`
-  returned; the harness checks that they give back the dump's values.
+  returned; the harness checks that they give back the dump's values. Records
+  with `id` `startup` belong to no case: the search each engine makes at its
+  start (`toby_uci.preload_lc0`: Stockfish warmed up on the start position,
+  20,000 nodes), the first one of its `level` process.
 - `dump`: `seq`, the line's order in the case (the root search, then
   Deepening's searches and its `deepened` line).
 - `uci_standard`: also `limits-protocol-handshake` (`uci`, `isready` of a new
