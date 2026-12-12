@@ -1,0 +1,380 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! `toby level` (lot 7): the pure part without the network (command, loss
+//! classes, context, number formats), then parity with the reference's
+//! `level.jsonl` (curves, `dist` lines, end lines, errors).
+//!
+//! The parity tests need the converted models (with `toby2_level.onnx`) in
+//! `$TOBY_MODELS`; without them they are skipped with a message, unless
+//! `TOBY_REQUIRE_MODEL=1`. `--nocapture` prints the measured maxima.
+
+mod common;
+
+use common::{fixtures, game_of};
+use notichess_toby::board::Position;
+use notichess_toby::level::{
+    self, ctx_vec, dist_line, end_line, error_lines, format_g6, loss_bin, parse_command, ply,
+    LevelNet, LevelRequest, LevelService, ValuesMode, LEVEL_FILE,
+};
+use notichess_toby::net::{Device, Net, META_FILE};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, OnceLock};
+
+/// Curve values: the network's log tolerance (5e-4, CONTRACT.md) for each of
+/// the two summed terms, plus the rounding of `.4f`. GPUs: 1e-3 per term.
+#[cfg(not(any(feature = "cuda", feature = "metal")))]
+const CURVE_TOL: f64 = 2.0 * 5e-4 + 1e-4;
+#[cfg(any(feature = "cuda", feature = "metal"))]
+const CURVE_TOL: f64 = 2.0 * 1e-3 + 1e-4;
+/// Probabilities of a `dist` line (CONTRACT.md: 1e-4 absolute).
+#[cfg(not(any(feature = "cuda", feature = "metal")))]
+const PROB_TOL: f64 = 1e-4;
+#[cfg(any(feature = "cuda", feature = "metal"))]
+const PROB_TOL: f64 = 1e-3;
+
+#[cfg(feature = "cuda")]
+const DEVICE: Device = Device::Cuda;
+#[cfg(all(feature = "metal", not(feature = "cuda")))]
+const DEVICE: Device = Device::Metal;
+#[cfg(not(any(feature = "cuda", feature = "metal")))]
+const DEVICE: Device = Device::Cpu;
+
+// ---- the pure part
+
+#[test]
+fn g6_is_python_g() {
+    for (x, want) in [
+        (0.0, "0"),
+        (1.0, "1"),
+        (0.5, "0.5"),
+        (0.18477, "0.18477"),
+        (0.0823664, "0.0823664"),
+        (0.866911, "0.866911"),
+        (0.000123456789, "0.000123457"),
+        (0.0000123456789, "1.23457e-05"),
+        (1e-7, "1e-07"),
+        (9.999996e-5, "0.0001"),
+        (123456.7, "123457"),
+        (1234567.0, "1.23457e+06"),
+        (2.5e-10, "2.5e-10"),
+        (1e-100, "1e-100"),
+    ] {
+        assert_eq!(format_g6(x), want, "{x}");
+    }
+}
+
+#[test]
+fn loss_classes() {
+    // ES(1500, v) = 100 / (1 + exp(-0.00363 v)): 0 against -2 / -10 / -30 lose 0.18 / 0.91 / 2.7 points.
+    assert_eq!(loss_bin(Some(0), Some(-2)).map(|b| b.0), Some(1));
+    assert_eq!(loss_bin(Some(0), Some(-10)).map(|b| b.0), Some(2));
+    assert_eq!(loss_bin(Some(0), Some(-30)).map(|b| b.0), Some(3));
+    assert_eq!(loss_bin(Some(0), Some(-100)).map(|b| b.0), Some(4));
+    assert_eq!(loss_bin(Some(0), Some(-200)).map(|b| b.0), Some(5));
+    assert_eq!(loss_bin(Some(0), Some(-400)).map(|b| b.0), Some(6));
+    assert_eq!(loss_bin(Some(0), Some(-1000)).map(|b| b.0), Some(7));
+    // The best move is raised to the played one: no loss.
+    let (k, es) = loss_bin(Some(10), Some(40)).expect("values");
+    assert_eq!(k, 0);
+    let (_, es_same) = loss_bin(Some(40), Some(40)).expect("values");
+    assert_eq!(es, es_same);
+    // Mates stay uncapped, other values are capped at +-2000.
+    assert_eq!(loss_bin(Some(10000), Some(-10000)).map(|b| b.0), Some(7));
+    assert_eq!(loss_bin(Some(25000), Some(9500)).map(|b| b.0), Some(7));
+    assert_eq!(
+        loss_bin(Some(2500), Some(2000)).map(|b| b.0),
+        Some(0),
+        "above the cap is the cap"
+    );
+    // ES(1500, 0) / 100.
+    let (_, half) = loss_bin(Some(0), Some(0)).expect("values");
+    assert!((half - 0.5).abs() < 1e-12);
+    // Missing values.
+    assert_eq!(loss_bin(None, Some(0)), None);
+    assert_eq!(loss_bin(Some(0), None), None);
+}
+
+#[test]
+fn context_vector() {
+    let v = ctx_vec(0.25, 21, "rapid", 30, 1.5);
+    assert_eq!(v[0], 0.25);
+    assert_eq!(v[1], 0.21);
+    assert_eq!(&v[2..5], &[0.0, 1.0, 0.0]);
+    assert_eq!(v[5], (30.0f64).ln() as f32);
+    assert_eq!(v[6], 1.5);
+    assert_eq!(&ctx_vec(0.0, 0, "blitz", 1, 0.0)[2..5], &[0.0, 0.0, 1.0]);
+    assert_eq!(&ctx_vec(0.0, 0, "classical", 1, 0.0)[2..5], &[1.0, 0.0, 0.0]);
+}
+
+#[test]
+fn ply_follows_the_fen_move_number() {
+    let at = |fen: &str| ply(&Position::from_fen(fen).expect("fen"));
+    assert_eq!(at("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"), 0);
+    assert_eq!(at("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"), 1);
+    assert_eq!(
+        at("rnbq1rk1/1pp3b1/p3pn1p/5pp1/2BP4/P1N1P3/1PQB1PPP/2KR2NR b - - 0 11"),
+        21
+    );
+}
+
+#[test]
+fn command_parsing() {
+    let p = |s: &str| parse_command(&s.split_whitespace().collect::<Vec<_>>());
+    assert_eq!(
+        p("toby level move e2e4 best 10.7 played -3 cadence RAPID dist 1800"),
+        Ok(LevelRequest {
+            uci: "e2e4".into(),
+            best: Some(10),
+            played: Some(-3),
+            cadence: Some("rapid".into()),
+            dist: Some(1800),
+        })
+    );
+    assert_eq!(p("toby level move e2e4").map(|r| r.best), Ok(None));
+    let usage = "usage: toby level move <uci> [best <cp> played <cp>] [cadence classical|rapid|blitz] [dist <elo>]";
+    assert_eq!(p("toby level e1g1"), Err(usage.to_string()));
+    assert_eq!(p("toby level move"), Err(usage.to_string()));
+    assert_eq!(p("toby level move e2e4 foo 1"), Err("unknown keyword foo".into()));
+    assert_eq!(p("toby level move e2e4 best"), Err("list index out of range".into()));
+    assert_eq!(
+        p("toby level move e2e4 best x"),
+        Err("could not convert string to float: 'x'".into())
+    );
+}
+
+#[test]
+fn output_lines() {
+    assert_eq!(
+        end_line(ValuesMode::Searched { best: -99, played: -99 }),
+        "info string toby level end model toby2-level-v1 values searched best -99 played -99"
+    );
+    assert_eq!(
+        end_line(ValuesMode::Given),
+        "info string toby level end model toby2-level-v1 values given"
+    );
+    assert_eq!(
+        error_lines("illegal move e1e3"),
+        [
+            "info string toby level error illegal move e1e3",
+            "info string toby level end model toby2-level-v1 values none"
+        ]
+    );
+    // Most probable first, legal order on a tie.
+    let d = vec![
+        ("a2a3".to_string(), 0.25f32),
+        ("b2b3".to_string(), 0.5),
+        ("c2c3".to_string(), 0.25),
+    ];
+    assert_eq!(
+        dist_line(1500, &d),
+        "info string toby dist 1500 b2b3 0.5 a2a3 0.25 c2c3 0.25"
+    );
+    let curve: Vec<f32> = (0..73).map(|i| -(i as f32) / 100.0).collect();
+    let line = level::curve_line("e2e4", &curve);
+    assert!(line.starts_with("info string toby level e2e4 1200 -0.0000 1250 -0.0200 1300 -0.0400 "));
+    assert!(line.ends_with(" 3000 -0.7200"));
+}
+
+#[test]
+fn load_errors_name_the_file() {
+    let dir = std::env::temp_dir().join("toby-level-test-empty");
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let err = LevelNet::load(&dir, Device::Cpu, 1, 1024).expect_err("no model here");
+    assert!(err.to_string().contains(level::LEVEL_META_FILE), "{err}");
+}
+
+// ---- parity with the reference
+
+fn require_model() -> bool {
+    std::env::var("TOBY_REQUIRE_MODEL").as_deref() == Ok("1")
+}
+
+fn models_dir() -> Option<PathBuf> {
+    match std::env::var_os("TOBY_MODELS").map(PathBuf::from) {
+        Some(d) if d.join(META_FILE).exists() && d.join(LEVEL_FILE).exists() => Some(d),
+        _ if require_model() => panic!("TOBY_MODELS holds no {META_FILE} and {LEVEL_FILE}"),
+        _ => {
+            eprintln!("skipped: TOBY_MODELS not set or without network B and the level graph");
+            None
+        }
+    }
+}
+
+fn service() -> Option<&'static LevelService> {
+    static SERVICE: OnceLock<Option<LevelService>> = OnceLock::new();
+    SERVICE
+        .get_or_init(|| {
+            let dir = models_dir()?;
+            let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+            let net = Net::load(&dir, DEVICE, threads).unwrap_or_else(|e| panic!("{e}"));
+            Some(
+                LevelService::load(Arc::new(net), &dir, DEVICE, threads)
+                    .unwrap_or_else(|e| panic!("{e}")),
+            )
+        })
+        .as_ref()
+}
+
+fn strings(v: &Value) -> Vec<&str> {
+    v.as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default()
+}
+
+/// The `toby level` / `toby dist` lines of a reference answer, one block per
+/// command, each ending with its `toby level end` line.
+fn blocks(received: &Value) -> Vec<Vec<&str>> {
+    let mut out = vec![Vec::new()];
+    for line in strings(received) {
+        if line.starts_with("info string toby level") || line.starts_with("info string toby dist") {
+            out.last_mut().expect("block").push(line);
+            if line.starts_with("info string toby level end") {
+                out.push(Vec::new());
+            }
+        }
+    }
+    out.retain(|b| !b.is_empty());
+    out
+}
+
+fn default_cadence_of(options: &Value) -> &'static str {
+    match options["Time Control"].as_str() {
+        Some("Rapid") => "rapid",
+        Some("Blitz") => "blitz",
+        _ => "classical",
+    }
+}
+
+/// `elo value elo value ...` after the first `skip` words.
+fn pairs(line: &str, skip: usize) -> Vec<(String, f64)> {
+    let words: Vec<&str> = line.split_whitespace().skip(skip).collect();
+    words
+        .chunks_exact(2)
+        .map(|c| (c[0].to_string(), c[1].parse().expect("number")))
+        .collect()
+}
+
+/// `best` and `played` of a reference end line ("values searched best b played p").
+fn searched_of(end: &str) -> Option<(i32, i32)> {
+    let w: Vec<&str> = end.split_whitespace().collect();
+    let at = |key: &str| {
+        w.iter()
+            .position(|&x| x == key)
+            .and_then(|i| w.get(i + 1))
+            .and_then(|v| v.parse().ok())
+    };
+    if w.contains(&"searched") {
+        Some((at("best")?, at("played")?))
+    } else {
+        None
+    }
+}
+
+#[test]
+fn parity_with_the_reference() {
+    let Some(service) = service() else {
+        return;
+    };
+    let rows = fixtures("level.jsonl");
+    let (mut curves, mut worst_curve, mut worst_prob) = (0usize, 0.0f64, 0.0f64);
+    for (_, row) in &rows {
+        let items = row["items"].as_array().expect("items");
+        let expected = blocks(&row["received"]);
+        assert_eq!(items.len(), expected.len(), "{}: one answer per command", row["id"]);
+        for (item, want) in items.iter().zip(&expected) {
+            let id = format!("{} {}", row["id"], item["command"]);
+            let tokens: Vec<&str> = item["command"].as_str().expect("command").split_whitespace().collect();
+            let end = want.last().expect("end line");
+            let got = match parse_command(&tokens) {
+                Err(text) => error_lines(&text),
+                Ok(req) => {
+                    let game = game_of(item);
+                    // The values the reference searched are fed back: Stockfish is not under test here.
+                    let searched = searched_of(end);
+                    let values: Vec<(String, i32)> = searched
+                        .map(|(best, played)| {
+                            vec![(req.uci.clone(), played), ("best".to_string(), best)]
+                        })
+                        .unwrap_or_default();
+                    let search = move |_: &notichess_toby::board::Game| Ok(Some(values.clone()));
+                    let lines = service.answer(
+                        &game,
+                        &req,
+                        default_cadence_of(&row["options"]),
+                        searched.map(|_| &search as level::Search<'_>),
+                    );
+                    lines
+                }
+            };
+            assert_eq!(got.len(), want.len(), "{id}: lines {got:?} against {want:?}");
+            let (got_end, want_end) = (got.last().expect("end"), end);
+            assert_eq!(got_end, want_end, "{id}: end line");
+            for (g, w) in got.iter().zip(want).take(want.len() - 1) {
+                if w.starts_with("info string toby level error") {
+                    assert_eq!(g, w, "{id}");
+                } else if w.starts_with("info string toby dist") {
+                    let (gp, wp) = (pairs(g, 5), pairs(w, 5));
+                    assert_eq!(g.split_whitespace().nth(3), w.split_whitespace().nth(3), "{id}: dist rating");
+                    assert_eq!(gp.len(), wp.len(), "{id}: dist moves");
+                    for (m, p) in &wp {
+                        let q = gp.iter().find(|(n, _)| n == m).unwrap_or_else(|| panic!("{id}: move {m}"));
+                        worst_prob = worst_prob.max((q.1 - p).abs());
+                        assert!((q.1 - p).abs() <= PROB_TOL, "{id}: p({m}) {} against {p}", q.1);
+                    }
+                } else {
+                    assert_eq!(g.split_whitespace().nth(3), w.split_whitespace().nth(3), "{id}: move");
+                    let (gc, wc) = (pairs(g, 4), pairs(w, 4));
+                    assert_eq!(gc.len(), wc.len(), "{id}: ratings");
+                    for ((ge, gv), (we, wv)) in gc.iter().zip(&wc) {
+                        assert_eq!(ge, we, "{id}");
+                        worst_curve = worst_curve.max((gv - wv).abs());
+                        assert!((gv - wv).abs() <= CURVE_TOL, "{id}: {ge}: {gv} against {wv}");
+                    }
+                    curves += 1;
+                }
+            }
+        }
+    }
+    eprintln!("{curves} curves, max curve difference {worst_curve:.5}, max probability difference {worst_prob:.6}");
+}
+
+/// With a real Stockfish, the "searched" values are the reference's. Not a
+/// network test: the values come from Stockfish 19 at 150,000 nodes.
+#[test]
+fn searched_values_match_the_reference() {
+    let path = match std::env::var("STOCKFISH") {
+        Ok(p) if Path::new(&p).is_file() => PathBuf::from(p),
+        _ => {
+            assert!(!require_model(), "TOBY_REQUIRE_MODEL=1 but STOCKFISH is not set");
+            eprintln!("skipped: STOCKFISH not set");
+            return;
+        }
+    };
+    let engine = notichess_toby::stockfish::Stockfish::launch(
+        &path,
+        &notichess_toby::stockfish::LaunchOptions::default(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let cancel = AtomicBool::new(false);
+    let mut checked = 0;
+    for (_, row) in fixtures("level.jsonl") {
+        let items = row["items"].as_array().expect("items");
+        for (item, want) in items.iter().zip(blocks(&row["received"])) {
+            let Some((best, played)) = want.last().and_then(|e| searched_of(e)) else {
+                continue;
+            };
+            let tokens: Vec<&str> = item["command"].as_str().expect("command").split_whitespace().collect();
+            let req = parse_command(&tokens).expect("command");
+            let values = level::search_values(&engine, &game_of(item), &cancel)
+                .unwrap_or_else(|e| panic!("{e}"))
+                .expect("not cancelled");
+            let top = values.iter().map(|v| v.1).max().expect("values");
+            let own = values.iter().find(|v| v.0 == req.uci).expect("played move valued").1;
+            assert_eq!((top, own), (best, played), "{} {}", row["id"], item["command"]);
+            checked += 1;
+        }
+    }
+    eprintln!("{checked} searched values checked");
+}

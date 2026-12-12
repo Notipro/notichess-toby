@@ -394,7 +394,7 @@ impl Net {
 }
 
 /// tract's runtime for `device`; the GPU ones exist only with their feature.
-fn runtime(device: Device) -> Result<&'static dyn Runtime, NetError> {
+pub(crate) fn runtime(device: Device) -> Result<&'static dyn Runtime, NetError> {
     let name = device.runtime_name();
     match runtime_for_name(name) {
         Ok(Some(rt)) => Ok(rt),
@@ -420,7 +420,7 @@ fn read_meta(dir: &Path) -> Result<MetaFile, NetError> {
 }
 
 /// `file`'s sha256 against its `.sha256` file (`<hex>  <name>`) and the meta.
-fn check_sha256(dir: &Path, file: &str, in_meta: &str) -> Result<(), NetError> {
+pub(crate) fn check_sha256(dir: &Path, file: &str, in_meta: &str) -> Result<(), NetError> {
     let sum_file = format!("{file}.sha256");
     let unreadable = |name: &str| {
         let name = name.to_string();
@@ -466,7 +466,7 @@ fn sha256_hex(path: &Path) -> std::io::Result<String> {
 /// The graph at `path` with the contract's inputs (`(name, type, "dims")`,
 /// dims comma-separated, symbols by name), decluttered, then prepared by
 /// `runtime` (the CPU runtime optimizes it).
-fn prepare(
+pub(crate) fn prepare(
     path: &Path,
     inputs: &[(&str, DatumType, String)],
     runtime: &dyn Runtime,
@@ -495,7 +495,7 @@ fn prepare(
     runtime.prepare_with_options(typed, options)
 }
 
-fn tensor<T: Datum + Copy>(shape: &[usize], data: &[T]) -> Result<TValue, NetError> {
+pub(crate) fn tensor<T: Datum + Copy>(shape: &[usize], data: &[T]) -> Result<TValue, NetError> {
     Tensor::from_shape(shape, data)
         .map(IntoTValue::into_tvalue)
         .map_err(|e| NetError::Input {
@@ -503,14 +503,14 @@ fn tensor<T: Datum + Copy>(shape: &[usize], data: &[T]) -> Result<TValue, NetErr
         })
 }
 
-fn run(plan: &dyn Runnable, inputs: TVec<TValue>) -> Result<TVec<TValue>, NetError> {
+pub(crate) fn run(plan: &dyn Runnable, inputs: TVec<TValue>) -> Result<TVec<TValue>, NetError> {
     plan.run(inputs).map_err(|e| NetError::Run {
         reason: format!("{e:#}"),
     })
 }
 
 /// Output `ix` as f32 values, `len` of them.
-fn floats(out: &[TValue], ix: usize, len: usize) -> Result<Vec<f32>, NetError> {
+pub(crate) fn floats(out: &[TValue], ix: usize, len: usize) -> Result<Vec<f32>, NetError> {
     let fail = |reason: String| NetError::Run { reason };
     let t = out
         .get(ix)
@@ -531,7 +531,7 @@ fn floats(out: &[TValue], ix: usize, len: usize) -> Result<Vec<f32>, NetError> {
 }
 
 /// `text` without `dir`, written raw or escaped (`{:?}`, `\\` on Windows).
-fn hide_dir(text: &str, dir: &Path) -> String {
+pub(crate) fn hide_dir(text: &str, dir: &Path) -> String {
     // A root or relative-dot folder names nobody and would match everywhere.
     if dir.file_name().is_none() {
         return text.to_string();
