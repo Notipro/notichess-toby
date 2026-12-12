@@ -326,13 +326,12 @@ fn parity_with_the_reference() {
                         })
                         .unwrap_or_default();
                     let search = move |_: &notichess_toby::board::Game| Ok(Some(values.clone()));
-                    let lines = service.answer(
+                    service.answer(
                         &game,
                         &req,
                         default_cadence_of(&row["options"]),
                         searched.map(|_| &search as level::Search<'_>),
-                    );
-                    lines
+                    )
                 }
             };
             assert_eq!(
