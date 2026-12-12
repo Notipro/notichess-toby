@@ -368,7 +368,7 @@ impl Net {
     /// One pass of each graph on a dummy position: a wrong graph fails at
     /// load (`isready`), not at the first `go`; a GPU compiles its kernels.
     fn trial(&self) -> Result<(), NetError> {
-        let graph = |file: &str| {
+        let graph = |file: &'static str| {
             move |e: NetError| NetError::Graph {
                 file: file.to_string(),
                 reason: e.to_string(),
