@@ -105,14 +105,23 @@ fn context_vector() {
     assert_eq!(v[5], (30.0f64).ln() as f32);
     assert_eq!(v[6], 1.5);
     assert_eq!(&ctx_vec(0.0, 0, "blitz", 1, 0.0)[2..5], &[0.0, 0.0, 1.0]);
-    assert_eq!(&ctx_vec(0.0, 0, "classical", 1, 0.0)[2..5], &[1.0, 0.0, 0.0]);
+    assert_eq!(
+        &ctx_vec(0.0, 0, "classical", 1, 0.0)[2..5],
+        &[1.0, 0.0, 0.0]
+    );
 }
 
 #[test]
 fn ply_follows_the_fen_move_number() {
     let at = |fen: &str| ply(&Position::from_fen(fen).expect("fen"));
-    assert_eq!(at("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"), 0);
-    assert_eq!(at("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"), 1);
+    assert_eq!(
+        at("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"),
+        0
+    );
+    assert_eq!(
+        at("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"),
+        1
+    );
     assert_eq!(
         at("rnbq1rk1/1pp3b1/p3pn1p/5pp1/2BP4/P1N1P3/1PQB1PPP/2KR2NR b - - 0 11"),
         21
@@ -136,8 +145,14 @@ fn command_parsing() {
     let usage = "usage: toby level move <uci> [best <cp> played <cp>] [cadence classical|rapid|blitz] [dist <elo>]";
     assert_eq!(p("toby level e1g1"), Err(usage.to_string()));
     assert_eq!(p("toby level move"), Err(usage.to_string()));
-    assert_eq!(p("toby level move e2e4 foo 1"), Err("unknown keyword foo".into()));
-    assert_eq!(p("toby level move e2e4 best"), Err("list index out of range".into()));
+    assert_eq!(
+        p("toby level move e2e4 foo 1"),
+        Err("unknown keyword foo".into())
+    );
+    assert_eq!(
+        p("toby level move e2e4 best"),
+        Err("list index out of range".into())
+    );
     assert_eq!(
         p("toby level move e2e4 best x"),
         Err("could not convert string to float: 'x'".into())
@@ -147,7 +162,10 @@ fn command_parsing() {
 #[test]
 fn output_lines() {
     assert_eq!(
-        end_line(ValuesMode::Searched { best: -99, played: -99 }),
+        end_line(ValuesMode::Searched {
+            best: -99,
+            played: -99
+        }),
         "info string toby level end model toby2-level-v1 values searched best -99 played -99"
     );
     assert_eq!(
@@ -282,10 +300,19 @@ fn parity_with_the_reference() {
     for (_, row) in &rows {
         let items = row["items"].as_array().expect("items");
         let expected = blocks(&row["received"]);
-        assert_eq!(items.len(), expected.len(), "{}: one answer per command", row["id"]);
+        assert_eq!(
+            items.len(),
+            expected.len(),
+            "{}: one answer per command",
+            row["id"]
+        );
         for (item, want) in items.iter().zip(&expected) {
             let id = format!("{} {}", row["id"], item["command"]);
-            let tokens: Vec<&str> = item["command"].as_str().expect("command").split_whitespace().collect();
+            let tokens: Vec<&str> = item["command"]
+                .as_str()
+                .expect("command")
+                .split_whitespace()
+                .collect();
             let end = want.last().expect("end line");
             let got = match parse_command(&tokens) {
                 Err(text) => error_lines(&text),
@@ -308,7 +335,11 @@ fn parity_with_the_reference() {
                     lines
                 }
             };
-            assert_eq!(got.len(), want.len(), "{id}: lines {got:?} against {want:?}");
+            assert_eq!(
+                got.len(),
+                want.len(),
+                "{id}: lines {got:?} against {want:?}"
+            );
             let (got_end, want_end) = (got.last().expect("end"), end);
             assert_eq!(got_end, want_end, "{id}: end line");
             for (g, w) in got.iter().zip(want).take(want.len() - 1) {
@@ -316,21 +347,39 @@ fn parity_with_the_reference() {
                     assert_eq!(g, w, "{id}");
                 } else if w.starts_with("info string toby dist") {
                     let (gp, wp) = (pairs(g, 5), pairs(w, 5));
-                    assert_eq!(g.split_whitespace().nth(3), w.split_whitespace().nth(3), "{id}: dist rating");
+                    assert_eq!(
+                        g.split_whitespace().nth(3),
+                        w.split_whitespace().nth(3),
+                        "{id}: dist rating"
+                    );
                     assert_eq!(gp.len(), wp.len(), "{id}: dist moves");
                     for (m, p) in &wp {
-                        let q = gp.iter().find(|(n, _)| n == m).unwrap_or_else(|| panic!("{id}: move {m}"));
+                        let q = gp
+                            .iter()
+                            .find(|(n, _)| n == m)
+                            .unwrap_or_else(|| panic!("{id}: move {m}"));
                         worst_prob = worst_prob.max((q.1 - p).abs());
-                        assert!((q.1 - p).abs() <= PROB_TOL, "{id}: p({m}) {} against {p}", q.1);
+                        assert!(
+                            (q.1 - p).abs() <= PROB_TOL,
+                            "{id}: p({m}) {} against {p}",
+                            q.1
+                        );
                     }
                 } else {
-                    assert_eq!(g.split_whitespace().nth(3), w.split_whitespace().nth(3), "{id}: move");
+                    assert_eq!(
+                        g.split_whitespace().nth(3),
+                        w.split_whitespace().nth(3),
+                        "{id}: move"
+                    );
                     let (gc, wc) = (pairs(g, 4), pairs(w, 4));
                     assert_eq!(gc.len(), wc.len(), "{id}: ratings");
                     for ((ge, gv), (we, wv)) in gc.iter().zip(&wc) {
                         assert_eq!(ge, we, "{id}");
                         worst_curve = worst_curve.max((gv - wv).abs());
-                        assert!((gv - wv).abs() <= CURVE_TOL, "{id}: {ge}: {gv} against {wv}");
+                        assert!(
+                            (gv - wv).abs() <= CURVE_TOL,
+                            "{id}: {ge}: {gv} against {wv}"
+                        );
                     }
                     curves += 1;
                 }
@@ -347,7 +396,10 @@ fn searched_values_match_the_reference() {
     let path = match std::env::var("STOCKFISH") {
         Ok(p) if Path::new(&p).is_file() => PathBuf::from(p),
         _ => {
-            assert!(!require_model(), "TOBY_REQUIRE_MODEL=1 but STOCKFISH is not set");
+            assert!(
+                !require_model(),
+                "TOBY_REQUIRE_MODEL=1 but STOCKFISH is not set"
+            );
             eprintln!("skipped: STOCKFISH not set");
             return;
         }
@@ -365,14 +417,28 @@ fn searched_values_match_the_reference() {
             let Some((best, played)) = want.last().and_then(|e| searched_of(e)) else {
                 continue;
             };
-            let tokens: Vec<&str> = item["command"].as_str().expect("command").split_whitespace().collect();
+            let tokens: Vec<&str> = item["command"]
+                .as_str()
+                .expect("command")
+                .split_whitespace()
+                .collect();
             let req = parse_command(&tokens).expect("command");
             let values = level::search_values(&engine, &game_of(item), &cancel)
                 .unwrap_or_else(|e| panic!("{e}"))
                 .expect("not cancelled");
             let top = values.iter().map(|v| v.1).max().expect("values");
-            let own = values.iter().find(|v| v.0 == req.uci).expect("played move valued").1;
-            assert_eq!((top, own), (best, played), "{} {}", row["id"], item["command"]);
+            let own = values
+                .iter()
+                .find(|v| v.0 == req.uci)
+                .expect("played move valued")
+                .1;
+            assert_eq!(
+                (top, own),
+                (best, played),
+                "{} {}",
+                row["id"],
+                item["command"]
+            );
             checked += 1;
         }
     }

@@ -202,7 +202,13 @@ pub fn ply(position: &Position) -> u64 {
 }
 
 /// `levelgen.ctx_vec`, as torch makes the tensor (f32).
-pub fn ctx_vec(es_best: f64, ply: u64, cadence: &str, n_legal: usize, entropy: f64) -> [f32; N_CTX] {
+pub fn ctx_vec(
+    es_best: f64,
+    ply: u64,
+    cadence: &str,
+    n_legal: usize,
+    entropy: f64,
+) -> [f32; N_CTX] {
     let mut v = [0.0f32; N_CTX];
     v[0] = es_best as f32;
     v[1] = (ply as f64 / 100.0) as f32;
@@ -553,7 +559,9 @@ impl LevelService {
         };
         let mean = (0..e)
             .map(|c| {
-                (0..SQUARES).map(|s| f64::from(data[s * e + c])).sum::<f64>() as f32
+                (0..SQUARES)
+                    .map(|s| f64::from(data[s * e + c]))
+                    .sum::<f64>() as f32
                     / SQUARES as f32
             })
             .collect();
@@ -585,8 +593,8 @@ impl LevelService {
         played: Option<i32>,
         dist_elo: Option<i32>,
     ) -> Result<LevelCurve, LevelError> {
-        let cad = cadence_of(cadence)
-            .ok_or_else(|| LevelError::Refused(format!("cadence {cadence}")))?;
+        let cad =
+            cadence_of(cadence).ok_or_else(|| LevelError::Refused(format!("cadence {cadence}")))?;
         let position = game.position();
         let m = Move::from_uci(uci)
             .map_err(|_| LevelError::Refused(format!("invalid uci: '{uci}'")))?;
@@ -595,7 +603,8 @@ impl LevelService {
             return refused(format!("illegal move {uci}"));
         };
         let enc = encoding::encode(game, self.net.meta().lc0_input_format);
-        let Some(entries) = vocab::move_entries(&moves, position.turn(), enc.transform, &enc.planes)
+        let Some(entries) =
+            vocab::move_entries(&moves, position.turn(), enc.transform, &enc.planes)
         else {
             return refused("move outside the vocabulary");
         };
@@ -649,7 +658,13 @@ impl LevelService {
                 let rbf = encoding::rating_rbf(f64::from(elo));
                 let d = self.level.run(&base, &xf, &xt, &xm, &rbf, &ctx)?;
                 let p = log_softmax(&d.moves[..n]);
-                Some(moves.iter().zip(p).map(|(m, lp)| (m.uci(), lp.exp())).collect())
+                Some(
+                    moves
+                        .iter()
+                        .zip(p)
+                        .map(|(m, lp)| (m.uci(), lp.exp()))
+                        .collect(),
+                )
             }
         };
         Ok(LevelCurve {
