@@ -1,3 +1,1763 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Toby 2 search: candidates, features, heads, children, Deepening, time budget, fallbacks (lot 5).
+//!
+//! Port of `toby2.Toby2Search.run` (candidate source "Network", candidate
+//! pass "masked"), of the Toby 2 part of `toby_uci._search_t2_answer` (blunder
+//! penalty, path line, per-move W/D/L of `T2Children`), of `deepen`,
+//! `t2_fallback_answer` and `time_budget`. One search:
+//!
+//! 1. t = 0: B's body on one thread, Stockfish pass 1 (every legal move,
+//!    `PASS1_NODES`) on the main engine.
+//! 2. Body done: B's heads with every value input masked give B's top 3; a
+//!    second engine starts pass 2 on them at once, a third one (machines with
+//!    free cores) on the list each completed pass-1 iteration would give.
+//! 3. Candidates: top 3 + Stockfish's top 2 at pass 1 (`v2_candidates`); pass 2
+//!    over them (`PASS2_NODES`), a speculative result taken only when its list
+//!    is exactly the candidates (same search, cleared hash: same values). The
+//!    children's W/D/L of the provisional distribution run meanwhile.
+//! 4. Values: pass 1's, pass 2's on the candidates; B's heads on them, the
+//!    blunder penalty (classical), the children's W/D/L with Y60 (classical).
+//!
+//! Not ported (output-identical speed-ups, or settings of other products): the
+//! Deepening body pipelining (off on the processor in the reference), the
+//! larger thread count of the child batches (the network's thread count is set
+//! at load), Maia candidates, the Leela head, the `base150k` candidate pass.
+
+use std::fmt;
+use std::ops::ControlFlow;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use crate::board::{Color, Game, Move, Position};
+use crate::dump;
+use crate::encoding::{self, Cadence, Context};
+use crate::math::{self, Y60Rule};
+use crate::net::{Net, NetError, Tokens};
+use crate::rating::{self, RatingSource};
+use crate::stockfish::{
+    self, LaunchOptions, SfCache, Stockfish, StockfishError, Values, PASS1_NODES, PASS2_NODES,
+};
+use crate::vocab::{self, MoveEntry};
+
+/// Seconds for the move below which B answers alone, value inputs masked (`T2_VALUES_BELOW`).
+pub const VALUES_MIN_SECONDS: f64 = 0.6;
+/// Seconds for the move from which a timer stops the search (`MAIA_ONLY_BELOW`).
+pub const TIMER_MIN_SECONDS: f64 = 0.4;
+/// Seconds on the mover's clock below which the budget is 0 (`ZEITNOT_CLOCK`).
+pub const ZEITNOT_SECONDS: f64 = 10.0;
+/// Moves to go when `go` gives none.
+pub const MOVES_TO_GO: f64 = 30.0;
+/// Share of the increment a move may use.
+const INCREMENT_SHARE: f64 = 0.75;
+/// Largest share of the clock a move may use.
+const CLOCK_SHARE: f64 = 0.25;
+/// Safety margin taken off every budget, in seconds.
+const TIME_MARGIN: f64 = 0.15;
+const MS_PER_S: f64 = 1000.0;
+/// B's own candidates (its top 3) and Stockfish's (its top 2 at pass 1).
+pub const NETWORK_CANDIDATES: usize = 3;
+pub const STOCKFISH_CANDIDATES: usize = 2;
+/// Fewest candidates for a pass 2.
+const MIN_PASS2: usize = 2;
+/// `child_set`: probability covered and least number of moves (`CHILD_MASS`, `CHILD_MIN`).
+pub const CHILD_MASS: f64 = 0.99;
+pub const CHILD_MIN: usize = 3;
+/// Children per body pass (`CHILD_BATCH`).
+pub const CHILD_BATCH: usize = 32;
+/// Free cores, besides B's threads and two engines, for the third engine (`T2_SPEC3_FREE`).
+pub const SPEC3_FREE_CORES: usize = 16;
+/// Deepening: weight of the next position's line (`nn/deepening_params.json`, `w`).
+pub const DEEPEN_W: f64 = 0.55;
+/// Deepening: the most probable listed moves deepened.
+pub const DEEPEN_MOVES: usize = 3;
+/// Per-move value features, position summary, rating features, all per-move inputs.
+const N_FEATURES: usize = 7;
+const N_SUMMARY: usize = 6;
+const N_RATING: usize = 24;
+const N_FR: usize = N_FEATURES + N_RATING;
+/// `model.value_features` with no move valued (masked rows, children).
+const MASKED_SUMMARY: [f32; N_SUMMARY] = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+/// Values beyond this (in absolute value) are mates (not capped).
+const MATE_THRESHOLD: f32 = 9000.0;
+const CP_CAP: f32 = 2000.0;
+/// What `bestmove` says without a legal move.
+const NULL_MOVE: &str = "0000";
+
+// ---------------------------------------------------------------------------
+// Settings, go, errors
+// ---------------------------------------------------------------------------
+
+/// Option Position Evaluation: Toby 2 (sum over the moves of p x their W/D/L)
+/// or Network (B's W/D/L head). The Toby 1.0 modules are not ported.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PositionEval {
+    Toby2,
+    Network,
+}
+
+/// The UCI options a search reads.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Settings {
+    /// White Rating, Black Rating (0 = not set).
+    pub white_rating: u32,
+    pub black_rating: u32,
+    pub source: RatingSource,
+    /// Time Control.
+    pub cadence: Cadence,
+    /// Base Time in seconds, None for 0.
+    pub base: Option<f64>,
+    /// Increment in seconds, None for -1 (then the GUI's, with its clocks).
+    pub increment: Option<f64>,
+    /// Move Evaluations = Toby 2 (false: Off).
+    pub move_evals: bool,
+    pub position_eval: PositionEval,
+    pub deepening: bool,
+}
+
+/// What a `go` command sets (`time_budget`, `go_clock`, the mover's increment).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Go {
+    /// Seconds for the move, None: no limit (analysis).
+    pub budget: Option<f64>,
+    pub infinite: bool,
+    /// (mover's, opponent's) clock in seconds, from `wtime` and `btime`.
+    pub clock: Option<(f64, f64)>,
+    /// The mover's increment in seconds (`winc` or `binc`).
+    pub increment: Option<f64>,
+}
+
+/// A `go` value that is not a number (the reference's `ValueError`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GoError(pub String);
+
+impl fmt::Display for GoError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "could not convert string to float: '{}'", self.0)
+    }
+}
+
+impl std::error::Error for GoError {}
+
+#[derive(Debug)]
+pub enum SearchError {
+    Net(NetError),
+    Stockfish(StockfishError),
+    /// The position has no legal move.
+    NoLegalMove,
+    /// A legal move outside the vocabulary (the reference raises).
+    Vocabulary,
+    /// Stockfish gave no value for these legal moves.
+    MissingValues(Vec<String>),
+    /// A thread of the search could not start, or panicked.
+    Thread,
+    /// No W/D/L was computed for this child (an invariant broken).
+    ChildMissing(String),
+}
+
+impl fmt::Display for SearchError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SearchError::Net(e) => write!(f, "network: {e}"),
+            SearchError::Stockfish(e) => write!(f, "Stockfish: {e}"),
+            SearchError::NoLegalMove => write!(f, "no legal move"),
+            SearchError::Vocabulary => write!(f, "move outside the vocabulary"),
+            SearchError::MissingValues(m) => write!(f, "Stockfish gave no value for {m:?}"),
+            SearchError::Thread => write!(f, "a search thread failed"),
+            SearchError::ChildMissing(u) => write!(f, "no W/D/L for the child after {u}"),
+        }
+    }
+}
+
+impl std::error::Error for SearchError {}
+
+impl From<NetError> for SearchError {
+    fn from(e: NetError) -> Self {
+        SearchError::Net(e)
+    }
+}
+
+impl From<StockfishError> for SearchError {
+    fn from(e: StockfishError) -> Self {
+        SearchError::Stockfish(e)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Answer
+// ---------------------------------------------------------------------------
+
+/// Toby 2's per-move W/D/L (`T2Children.finish`), the root mover's view.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Children {
+    /// `child_set` of the final distribution.
+    pub moves: Vec<String>,
+    /// (W, D, L) of each move: B's W/D/L head on the child, or the game's end.
+    pub raw: Vec<[f64; 3]>,
+    /// (W, D, L) after Y60 (classical), else None.
+    pub y60: Option<Vec<[f64; 3]>>,
+    /// (W - L, D) shown for each move (after Y60).
+    pub evals: Vec<(f64, f64)>,
+    /// Probability of the moves evaluated.
+    pub covered: f64,
+    /// (W, D, L) of the position: sum of p x W/D/L over the moves, / covered.
+    pub wdl: [f64; 3],
+    /// Children computed during pass 2, and after the search.
+    pub prefetched: usize,
+    pub computed_after: usize,
+    /// Why the prefetch failed (its moves were computed after the search).
+    pub prefetch_error: Option<String>,
+}
+
+impl Children {
+    /// (W - L, D) of the position.
+    pub fn eval(&self) -> (f64, f64) {
+        (self.wdl[0] - self.wdl[2], self.wdl[1])
+    }
+}
+
+/// One Toby 2 answer: what the displays, the dump and `bestmove` read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Answer {
+    /// python-chess `board.fen()` of the position and the moves from the root.
+    pub fen: String,
+    pub moves: Vec<String>,
+    /// Strengths of the mover and of its opponent.
+    pub elo: f64,
+    pub elo_opp: f64,
+    /// Legal moves, python-chess order.
+    pub legal: Vec<String>,
+    /// Log-probabilities of `legal`, after the blunder penalty.
+    pub logp: Vec<f32>,
+    /// B's log-probabilities with every value input masked (Nibbler's "P").
+    pub prior: Vec<f32>,
+    /// B's W/D/L head (loss, draw, win) for the side to move.
+    pub wdl: [f32; 3],
+    /// Final values (pass 1, pass 2 on the candidates), Stockfish's order; None: masked.
+    pub values: Option<Values>,
+    /// Pass-1 values.
+    pub base: Option<Values>,
+    pub candidates: Option<Vec<String>>,
+    /// Beta of the blunder penalty (0: none).
+    pub beta: f64,
+    /// The `info string toby path` object, in order (all values are text).
+    pub path: Vec<(String, String)>,
+    /// Seconds per step (volatile: left out of every comparison).
+    pub timings: Vec<(&'static str, f64)>,
+    /// Per-move W/D/L, when asked for and computed.
+    pub children: Option<Children>,
+    /// Why the per-move W/D/L are missing although asked for.
+    pub children_error: Option<String>,
+}
+
+impl Answer {
+    /// Probabilities of `legal` (`math.exp` of each log-probability).
+    pub fn probabilities(&self) -> Vec<f64> {
+        self.logp.iter().map(|&v| f64::from(v).exp()).collect()
+    }
+
+    /// Masked probabilities of `legal` (Nibbler's "P").
+    pub fn prior_probabilities(&self) -> Vec<f64> {
+        self.prior.iter().map(|&v| f64::from(v).exp()).collect()
+    }
+
+    /// `pick_move`: the most probable move, the first in legal order on a tie;
+    /// `0000` without a legal move.
+    pub fn best_move(&self) -> &str {
+        first_max(
+            self.legal
+                .iter()
+                .map(String::as_str)
+                .zip(self.probabilities()),
+        )
+        .unwrap_or(NULL_MOVE)
+    }
+
+    /// (W - L, D) of B's W/D/L head (`net_root`).
+    pub fn head_eval(&self) -> (f64, f64) {
+        let [l, d, w] = self.wdl.map(f64::from);
+        (w - l, d)
+    }
+
+    /// The position's (W - L, D) shown: the children's sum with Position
+    /// Evaluation = Toby 2 when they were computed, else the head's.
+    pub fn position_eval(&self, pe: PositionEval) -> (f64, f64) {
+        match (&self.children, pe) {
+            (Some(c), PositionEval::Toby2) => c.eval(),
+            _ => self.head_eval(),
+        }
+    }
+
+    /// The `toby others` numbers: probability and count of the legal moves
+    /// not in `listed`.
+    pub fn others(&self, listed: &[&str]) -> (f64, usize) {
+        let rest: f64 = self
+            .legal
+            .iter()
+            .zip(self.probabilities())
+            .filter(|(u, _)| !listed.contains(&u.as_str()))
+            .map(|(_, p)| p)
+            .sum();
+        (
+            0.0f64.max(rest),
+            self.legal.len().saturating_sub(listed.len()),
+        )
+    }
+}
+
+/// W/D/L from (W - L, D) (`to_wdl` of `toby_uci.deepen`).
+pub fn to_wdl(wl: f64, d: f64) -> [f64; 3] {
+    [(1.0 - d + wl) / 2.0, d, (1.0 - d - wl) / 2.0]
+}
+
+/// Expected score (0-1) of (W - L, D): W + D / 2.
+pub fn expected(wl: f64, d: f64) -> f64 {
+    let [w, d, _] = to_wdl(wl, d);
+    w + d / 2.0
+}
+
+// ---------------------------------------------------------------------------
+// Time budget
+// ---------------------------------------------------------------------------
+
+/// Python's `min(a, b)`: `a` unless `b < a` (NaN kept as Python keeps it).
+fn py_min(a: f64, b: f64) -> f64 {
+    if b < a {
+        b
+    } else {
+        a
+    }
+}
+
+/// `num(k)` of `time_budget`: the number after the first token `k`, None
+/// when `k` is missing or last. Rust's float syntax stands for Python's
+/// `float` (Python also reads `1_000` and non-ASCII digits).
+fn go_number(tokens: &[&str], key: &str) -> Result<Option<f64>, GoError> {
+    let Some(i) = tokens.iter().position(|t| *t == key) else {
+        return Ok(None);
+    };
+    match tokens.get(i + 1) {
+        None => Ok(None),
+        Some(v) => v
+            .parse::<f64>()
+            .map(Some)
+            .map_err(|_| GoError((*v).to_string())),
+    }
+}
+
+fn mover_keys(turn: Color) -> (&'static str, &'static str) {
+    match turn {
+        Color::White => ("wtime", "winc"),
+        Color::Black => ("btime", "binc"),
+    }
+}
+
+/// `toby_uci.time_budget`: seconds for the move, None without a limit
+/// (`infinite`, no clock: analysis). `tokens`: the `go` command split on
+/// spaces (with or without `go`).
+pub fn time_budget(tokens: &[&str], turn: Color) -> Result<Option<f64>, GoError> {
+    if tokens.contains(&"infinite") {
+        return Ok(None);
+    }
+    if let Some(ms) = go_number(tokens, "movetime")? {
+        return Ok(Some(0.0f64.max(ms / MS_PER_S - TIME_MARGIN)));
+    }
+    let (mine, inc) = mover_keys(turn);
+    let Some(left) = go_number(tokens, mine)? else {
+        return Ok(None);
+    };
+    let left = left / MS_PER_S;
+    if left < ZEITNOT_SECONDS {
+        return Ok(Some(0.0));
+    }
+    // `num(...) or default`: 0 is false in Python, NaN is true.
+    let mtg = go_number(tokens, "movestogo")?
+        .filter(|v| *v != 0.0)
+        .unwrap_or(MOVES_TO_GO);
+    let inc_s = go_number(tokens, inc)?.filter(|v| *v != 0.0).unwrap_or(0.0) / MS_PER_S;
+    let share = py_min(left / mtg + INCREMENT_SHARE * inc_s, CLOCK_SHARE * left);
+    Ok(Some(0.0f64.max(share - TIME_MARGIN)))
+}
+
+/// `toby_uci.go_clock`: (mover's, opponent's) seconds from `wtime` and
+/// `btime`, None unless both are numbers.
+pub fn go_clock(tokens: &[&str], turn: Color) -> Option<(f64, f64)> {
+    let w = go_number(tokens, "wtime").ok()?? / MS_PER_S;
+    let b = go_number(tokens, "btime").ok()?? / MS_PER_S;
+    Some(match turn {
+        Color::White => (w, b),
+        Color::Black => (b, w),
+    })
+}
+
+/// The mover's increment in seconds (`T2_GO_INC` of the reference's main loop).
+pub fn go_inc(tokens: &[&str], turn: Color) -> Option<f64> {
+    Some(go_number(tokens, mover_keys(turn).1).ok()?? / MS_PER_S)
+}
+
+impl Go {
+    /// What the reference's main loop reads from `go` for the side `turn`.
+    pub fn parse(tokens: &[&str], turn: Color) -> Result<Go, GoError> {
+        Ok(Go {
+            budget: time_budget(tokens, turn)?,
+            infinite: tokens.contains(&"infinite"),
+            clock: go_clock(tokens, turn),
+            increment: go_inc(tokens, turn),
+        })
+    }
+}
+
+/// `toby_uci.search`'s timer: sets `stop` when the budget runs out, for a
+/// budget of at least `TIMER_MIN_SECONDS`. Dropping it cancels it.
+pub struct Timer {
+    _cancel: mpsc::Sender<()>,
+}
+
+/// Starts the timer of a budget (None: no timer).
+pub fn start_timer(budget: Option<f64>, stop: Arc<AtomicBool>) -> Option<Timer> {
+    let seconds = budget.filter(|b| *b >= TIMER_MIN_SECONDS)?;
+    let wait = Duration::try_from_secs_f64(seconds).unwrap_or(Duration::MAX);
+    let (tx, rx) = mpsc::channel::<()>();
+    thread::Builder::new()
+        .name("toby2-timer".to_string())
+        .spawn(move || {
+            if rx.recv_timeout(wait) == Err(RecvTimeoutError::Timeout) {
+                stop.store(true, Ordering::SeqCst);
+            }
+        })
+        .ok()?;
+    Some(Timer { _cancel: tx })
+}
+
+// ---------------------------------------------------------------------------
+// Pure steps
+// ---------------------------------------------------------------------------
+
+/// B's inputs besides the board for a position: ratings (`side_ratings`),
+/// options and clocks (`t2_side`). The children's are `context(..).child()`.
+pub fn context(game: &Game, settings: &Settings, go: &Go) -> Context {
+    let turn = game.position().turn();
+    let (elo, opp) = rating::side_ratings(
+        settings.white_rating,
+        settings.black_rating,
+        settings.source,
+        turn,
+    );
+    let (clock, clock_opp) = match go.clock {
+        Some((a, b)) => (Some(a), Some(b)),
+        None => (None, None),
+    };
+    let increment = settings.increment.or(if go.clock.is_some() {
+        go.increment
+    } else {
+        None
+    });
+    Context {
+        elo,
+        elo_opp: opp.unwrap_or(elo),
+        base: settings.base,
+        increment,
+        clock,
+        clock_opp,
+        cadence: settings.cadence,
+        venue: rating::venue(settings.source, settings.cadence),
+    }
+}
+
+/// Whether a search computes the per-move W/D/L (`t2_eval_wants`): Move
+/// Evaluations = Toby 2 in analysis, or Position Evaluation = Toby 2.
+pub fn wants_children(settings: &Settings, go: &Go) -> bool {
+    (settings.move_evals && go.budget.is_none()) || settings.position_eval == PositionEval::Toby2
+}
+
+/// The reference's cadence name (`TIME_CONTROL_CADENCE`).
+pub fn cadence_name(cadence: Cadence) -> &'static str {
+    match cadence {
+        Cadence::Bullet => "bullet",
+        Cadence::Blitz => "blitz",
+        Cadence::Rapid => "rapid",
+        Cadence::Classical => "classical",
+    }
+}
+
+/// `model.value_features` (option C) in f32, as torch computes it: the expected
+/// score of a value at strength `elo`, 0-1.
+fn es_unit(elo: f32, cp: f32) -> f32 {
+    let k = elo * (math::ES_SLOPE as f32) + (math::ES_INTERCEPT as f32);
+    let c = if cp.abs() < MATE_THRESHOLD {
+        cp.clamp(-CP_CAP, CP_CAP)
+    } else {
+        cp
+    };
+    let ex = f64::from(k * c).exp() as f32;
+    // torch writes `2 / t` as `t.reciprocal() * 2`.
+    0.5 + 0.5 * ((1.0 / (1.0 + ex)) * 2.0 - 1.0)
+}
+
+/// The heads' value inputs of `n` legal moves (`Toby2Net.features` with
+/// option C): per move `[ES(move), ES(best), valued, 0, 0, 0, 0]` then the 24
+/// rating features (`ratings`: the first 24 context inputs), and the summary
+/// `[ES(best), ES(best) - ES(2nd), valued share, 0, 0, 1]`. `values`: the
+/// centipawns of the legal moves in their order, None: every input masked.
+pub fn value_features(
+    n: usize,
+    values: Option<&[i32]>,
+    elo: f64,
+    ratings: &[f32],
+) -> (Vec<f32>, [f32; N_SUMMARY]) {
+    let mut fr = vec![0.0f32; n * N_FR];
+    for row in fr.chunks_mut(N_FR) {
+        row[N_FEATURES..].copy_from_slice(&ratings[..N_RATING]);
+    }
+    let Some(values) = values else {
+        return (fr, MASKED_SUMMARY);
+    };
+    let e = elo as f32;
+    let es: Vec<f32> = values.iter().map(|&v| es_unit(e, v as f32)).collect();
+    let mut top = es.clone();
+    top.sort_by(|a, b| b.total_cmp(a));
+    let best = top.first().copied().unwrap_or(-1.0).max(0.0);
+    let gap = match top.get(1) {
+        Some(&second) if second >= 0.0 => top[0] - second,
+        _ => 0.0,
+    };
+    for (row, &s) in fr.chunks_mut(N_FR).zip(&es) {
+        row[0] = s;
+        row[1] = best;
+        row[2] = 1.0;
+    }
+    (fr, [best, gap, 1.0, 0.0, 0.0, 1.0])
+}
+
+/// Indices in numpy's `argsort(-lp, kind="stable")` order (Python's
+/// `sorted(key=-p)` alike): larger first, ties in order, NaN last, -0 equal to 0.
+fn descending(lp: &[f64]) -> Vec<usize> {
+    let key = |v: f64| {
+        if v.is_nan() {
+            f64::NEG_INFINITY
+        } else {
+            v + 0.0
+        }
+    };
+    let mut order: Vec<usize> = (0..lp.len()).collect();
+    order.sort_by(|&a, &b| key(lp[b]).total_cmp(&key(lp[a])));
+    order
+}
+
+/// `toby2.top_moves`: the `k` most probable moves, legal order on a tie.
+pub fn top_moves(legal: &[String], logp: &[f32], k: usize) -> Vec<String> {
+    let lp: Vec<f64> = logp.iter().map(|&v| f64::from(v)).collect();
+    descending(&lp)
+        .into_iter()
+        .take(k)
+        .map(|i| legal[i].clone())
+        .collect()
+}
+
+/// `toby2.v2_candidates`: `top` + Stockfish's top 2 of `base` (cp descending,
+/// Stockfish's order on a tie), no duplicate, only moves of `base`.
+pub fn v2_candidates(top: &[String], base: &Values) -> Vec<String> {
+    let mut sf: Vec<&(String, i32)> = base.iter().collect();
+    sf.sort_by_key(|(_, cp)| std::cmp::Reverse(*cp));
+    let mut out: Vec<String> = Vec::new();
+    for u in top
+        .iter()
+        .chain(sf.iter().take(STOCKFISH_CANDIDATES).map(|(u, _)| u))
+    {
+        if !out.contains(u) {
+            out.push(u.clone());
+        }
+    }
+    out.retain(|u| base.iter().any(|(b, _)| b == u));
+    out
+}
+
+/// `toby2.child_set`: the most probable moves until `CHILD_MASS` of the
+/// probability is covered, at least `CHILD_MIN`, then each legal move of
+/// `extra` not in yet.
+pub fn child_set(legal: &[String], logp: &[f32], extra: &[&str]) -> Vec<String> {
+    let lp: Vec<f64> = logp.iter().map(|&v| f64::from(v)).collect();
+    let mut res: Vec<String> = Vec::new();
+    let mut tot = 0.0;
+    for i in descending(&lp) {
+        if tot >= CHILD_MASS && res.len() >= CHILD_MIN {
+            break;
+        }
+        res.push(legal[i].clone());
+        tot += lp[i].exp();
+    }
+    for &u in extra {
+        if legal.iter().any(|l| l == u) && !res.iter().any(|r| r == u) {
+            res.push(u.to_string());
+        }
+    }
+    res
+}
+
+/// The first key with the largest value (Python's `max(d, key=d.get)`).
+fn first_max<'a, T: PartialOrd>(items: impl IntoIterator<Item = (&'a str, T)>) -> Option<&'a str> {
+    let mut best: Option<(&str, T)> = None;
+    for (u, v) in items {
+        if best.as_ref().is_none_or(|(_, b)| v > *b) {
+            best = Some((u, v));
+        }
+    }
+    best.map(|(u, _)| u)
+}
+
+/// Stockfish's best move of `values` (first maximum, Stockfish's order).
+pub fn best_valued(values: &Values) -> Option<&str> {
+    first_max(values.iter().map(|(u, cp)| (u.as_str(), *cp)))
+}
+
+fn value_of(values: &Values, u: &str) -> Option<i32> {
+    values.iter().find(|(v, _)| v == u).map(|(_, cp)| *cp)
+}
+
+/// The values of `legal` in its order.
+fn aligned(values: &Values, legal: &[String]) -> Result<Vec<i32>, SearchError> {
+    let missing: Vec<String> = legal
+        .iter()
+        .filter(|u| value_of(values, u).is_none())
+        .cloned()
+        .collect();
+    if !missing.is_empty() {
+        return Err(SearchError::MissingValues(missing));
+    }
+    Ok(legal.iter().filter_map(|u| value_of(values, u)).collect())
+}
+
+/// (W, D, L) of the mover when move `m` ends the game (`T2Children`: the
+/// child without its history): mate (1, 0, 0), any other end (0, 1, 0).
+pub fn terminal_wdl(position: &Position, m: Move) -> Option<[f64; 3]> {
+    let mut child = position.clone();
+    child.push(m);
+    if child.is_checkmate() {
+        Some([1.0, 0.0, 0.0])
+    } else if Game::new(child).is_game_over() {
+        Some([0.0, 1.0, 0.0])
+    } else {
+        None
+    }
+}
+
+/// The end of `T2Children.finish` once every W/D/L is known: Y60 on each move
+/// with a value (`rule`: the cadence's, None outside classical), (W - L, D)
+/// per move, the position's W/D/L = sum p x W/D/L / covered. `raw`: (W, D, L)
+/// of `moves`; `dist`: the legal moves and their probabilities.
+pub fn summarize_children(
+    moves: &[String],
+    raw: &[[f64; 3]],
+    dist: &[(String, f64)],
+    values: &Values,
+    elo: f64,
+    elo_opp: f64,
+    rule: Option<&Y60Rule>,
+) -> Children {
+    let mut evals = Vec::with_capacity(moves.len());
+    let mut y60 = rule.map(|_| Vec::with_capacity(moves.len()));
+    let (mut tot, mut acc) = (0.0, [0.0f64; 3]);
+    for (u, &wdl) in moves.iter().zip(raw) {
+        let mut wdl = wdl;
+        if let (Some(rule), Some(out)) = (rule, y60.as_mut()) {
+            if let Some(v) = value_of(values, u) {
+                wdl = math::y60_correct(wdl, f64::from(v), elo_opp, elo, rule, 1.0);
+            }
+            out.push(wdl);
+        }
+        evals.push((wdl[0] - wdl[2], wdl[1]));
+        let p = dist.iter().find(|(l, _)| l == u).map_or(0.0, |(_, p)| *p);
+        tot += p;
+        for (a, w) in acc.iter_mut().zip(wdl) {
+            *a += p * w;
+        }
+    }
+    let wdl = if tot > 0.0 {
+        acc.map(|a| a / tot)
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    Children {
+        moves: moves.to_vec(),
+        raw: raw.to_vec(),
+        y60,
+        evals,
+        covered: tot,
+        wdl,
+        prefetched: 0,
+        computed_after: 0,
+        prefetch_error: None,
+    }
+}
+
+/// Log-softmax over the legal moves (the host's part of `Toby2Net.heads`), in
+/// f64 then f32.
+pub fn log_softmax(logits: &[f32]) -> Vec<f32> {
+    let m = logits
+        .iter()
+        .map(|&x| f64::from(x))
+        .fold(f64::NEG_INFINITY, f64::max);
+    let s: f64 = logits.iter().map(|&x| (f64::from(x) - m).exp()).sum();
+    let ls = s.ln();
+    logits
+        .iter()
+        .map(|&x| (f64::from(x) - m - ls) as f32)
+        .collect()
+}
+
+/// Softmax of a W/D/L head's logits (loss, draw, win), in f64 then f32.
+pub fn softmax3(x: [f32; 3]) -> [f32; 3] {
+    let m = x
+        .iter()
+        .map(|&v| f64::from(v))
+        .fold(f64::NEG_INFINITY, f64::max);
+    let e = x.map(|v| (f64::from(v) - m).exp());
+    let s = e[0] + e[1] + e[2];
+    e.map(|v| (v / s) as f32)
+}
+
+// ---------------------------------------------------------------------------
+// Deepening
+// ---------------------------------------------------------------------------
+
+/// A child's inputs to Y60 kept for Deepening (`Y60_RAW`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Y60Raw {
+    /// The mover's (W, D, L) before Y60.
+    pub wdl: [f64; 3],
+    /// The move's root value, None without one.
+    pub value: Option<f64>,
+    /// The child's mover (the root's opponent) and the root's mover.
+    pub e_child: f64,
+    pub e_opp: f64,
+}
+
+/// What `deepen` computed (its dump line and its block).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Deepened {
+    pub fen: String,
+    /// The moves with a view, by probability (legal order on a tie).
+    pub listed: Vec<String>,
+    /// Their probabilities and (W - L, D) views.
+    pub p: Vec<f64>,
+    pub views: Vec<(f64, f64)>,
+    /// The deepened moves: the 3 most probable listed, plus the best view.
+    pub chosen: Vec<String>,
+    /// Per deepened move with a line: the move's view (W, D, L) blended, the
+    /// next position's line (W - L, D for its mover), the result (W - L, D).
+    pub inputs: Vec<(String, [f64; 3])>,
+    pub nested: Vec<(String, (f64, f64))>,
+    pub upd: Vec<(String, (f64, f64))>,
+    /// (W, D, L) of the position: sum p x W/D/L over the listed moves / sum p.
+    pub position: [f64; 3],
+    pub w: f64,
+}
+
+impl Deepened {
+    /// (W - L, D) of the position (the block's root line).
+    pub fn eval(&self) -> (f64, f64) {
+        (self.position[0] - self.position[2], self.position[1])
+    }
+}
+
+/// Deepening's search of the position after a move: its own line (W - L, D
+/// for its mover), None without one, `Break` when stopped.
+pub type NextLine<'a> = dyn FnMut(&str) -> ControlFlow<(), Option<(f64, f64)>> + 'a;
+
+/// `toby_uci.deepen` around its searches. `dist`: probabilities of the legal
+/// moves in legal order; `views`: the (W - L, D) shown per move (`EV_LAST`);
+/// `raw`: Y60 inputs per move, read with `rule` (None: no Y60); `evaluate(u)`:
+/// the next position's own line after `u` for its mover, None when the move
+/// ends the game or the search gives no line, `Break` when stopped (then no
+/// result). None also when no move has a view.
+pub fn deepen_blend(
+    fen: &str,
+    dist: &[(String, f64)],
+    views: &[(String, (f64, f64))],
+    raw: &[(String, Y60Raw)],
+    rule: Option<&Y60Rule>,
+    evaluate: &mut NextLine<'_>,
+) -> Option<Deepened> {
+    let view = |u: &str| views.iter().find(|(v, _)| v == u).map(|(_, e)| *e);
+    let probs: Vec<f64> = dist.iter().map(|(_, p)| *p).collect();
+    let listed: Vec<(&str, f64, (f64, f64))> = descending(&probs)
+        .into_iter()
+        .filter_map(|i| {
+            let (u, p) = &dist[i];
+            view(u).map(|e| (u.as_str(), *p, e))
+        })
+        .collect();
+    let best = first_max(listed.iter().map(|(u, _, e)| (*u, e.0)))?;
+    let mut chosen: Vec<String> = listed
+        .iter()
+        .take(DEEPEN_MOVES)
+        .map(|(u, _, _)| u.to_string())
+        .collect();
+    if !chosen.iter().any(|u| *u == best) {
+        chosen.push(best.to_string());
+    }
+    let (mut inputs, mut nested, mut upd) = (Vec::new(), Vec::new(), Vec::new());
+    for u in &chosen {
+        let r = match evaluate(u) {
+            ControlFlow::Break(()) => return None,
+            ControlFlow::Continue(None) => continue,
+            ControlFlow::Continue(Some(r)) => r,
+        };
+        let (wl, d) = view(u)?;
+        let mut m = to_wdl(wl, d);
+        let y = raw.iter().find(|(v, _)| v == u).map(|(_, y)| y);
+        if let (Some(rule), Some(y)) = (rule, y) {
+            if let Some(v) = y.value {
+                m = math::y60_correct(y.wdl, v, y.e_child, y.e_opp, rule, rule.deepened_scale);
+            }
+        }
+        // The next position's line is for its mover: flipped.
+        let [lc, dc, wc] = to_wdl(r.0, r.1);
+        let w_ = (1.0 - DEEPEN_W) * m[0] + DEEPEN_W * wc;
+        let d_ = (1.0 - DEEPEN_W) * m[1] + DEEPEN_W * dc;
+        let l_ = (1.0 - DEEPEN_W) * m[2] + DEEPEN_W * lc;
+        inputs.push((u.clone(), m));
+        nested.push((u.clone(), r));
+        upd.push((u.clone(), (w_ - l_, d_)));
+    }
+    let shown = |u: &str| {
+        upd.iter()
+            .find(|(v, _)| v == u)
+            .map(|(_, e)| *e)
+            .or_else(|| view(u))
+            .unwrap_or((0.0, 1.0))
+    };
+    let tot: f64 = listed.iter().map(|(_, p, _)| p).sum();
+    let mut position = [0.0f64; 3];
+    for (k, out) in position.iter_mut().enumerate() {
+        let s: f64 = listed
+            .iter()
+            .map(|(u, p, _)| {
+                let (wl, d) = shown(u);
+                p * to_wdl(wl, d)[k]
+            })
+            .sum();
+        *out = s / tot;
+    }
+    Some(Deepened {
+        fen: fen.to_string(),
+        listed: listed.iter().map(|(u, _, _)| u.to_string()).collect(),
+        p: listed.iter().map(|(_, p, _)| *p).collect(),
+        views: listed.iter().map(|(_, _, e)| *e).collect(),
+        chosen,
+        inputs,
+        nested,
+        upd,
+        position,
+        w: DEEPEN_W,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Engines and the search
+// ---------------------------------------------------------------------------
+
+/// Cores this process may use (affinity and container quota).
+pub fn usable_cores() -> usize {
+    thread::available_parallelism().map_or(1, |n| n.get())
+}
+
+/// B's threads on the processor: option Network Threads, else 2 with at
+/// least 4 cores, else 1.
+pub fn network_threads(option: usize) -> usize {
+    if option > 0 {
+        option
+    } else if usable_cores() >= 4 {
+        2
+    } else {
+        1
+    }
+}
+
+/// The search's single-thread Stockfish engines, sharing one cache: the main
+/// one, a second with at least 2 cores (speculative pass 2 on B's top 3), a
+/// third with `SPEC3_FREE_CORES` free cores (`t2_spec3_wanted`).
+pub struct Engines {
+    pub main: Arc<Stockfish>,
+    pub spec: Option<Arc<Stockfish>>,
+    pub spec3: Option<Arc<Stockfish>>,
+}
+
+impl Engines {
+    /// Starts the engines at `path`; `net_threads`: B's threads.
+    pub fn launch(path: &Path, net_threads: usize) -> Result<Engines, StockfishError> {
+        let options = LaunchOptions {
+            threads: 1,
+            cache: Some(Arc::new(SfCache::from_env())),
+        };
+        let start = || Stockfish::launch(path, &options).ok().map(Arc::new);
+        let cores = usable_cores();
+        let main = Arc::new(Stockfish::launch(path, &options)?);
+        let spec = if cores >= 2 { start() } else { None };
+        let spec3 = if cores.saturating_sub(net_threads + 2) >= SPEC3_FREE_CORES {
+            start()
+        } else {
+            None
+        };
+        Ok(Engines { main, spec, spec3 })
+    }
+}
+
+/// The position as the engines get it, owned (threads outlive no search).
+#[derive(Clone)]
+struct SfJob {
+    fen: String,
+    history: Vec<String>,
+    stop: Arc<AtomicBool>,
+}
+
+impl SfJob {
+    fn new(game: &Game, stop: &Arc<AtomicBool>) -> SfJob {
+        SfJob {
+            fen: game.position().fen(),
+            history: game.moves().iter().map(|m| m.uci()).collect(),
+            stop: Arc::clone(stop),
+        }
+    }
+
+    fn position(&self) -> stockfish::Position<'_> {
+        stockfish::Position {
+            fen: &self.fen,
+            history: &self.history,
+        }
+    }
+
+    /// Pass 2 on a thread of its own (a speculation: errors give None).
+    fn spawn_pass2(
+        &self,
+        engine: &Arc<Stockfish>,
+        moves: Vec<String>,
+        cancel: Arc<AtomicBool>,
+    ) -> Option<JoinHandle<Option<Values>>> {
+        let (job, engine) = (self.clone(), Arc::clone(engine));
+        thread::Builder::new()
+            .name("toby2-pass2".to_string())
+            .spawn(move || {
+                engine
+                    .pass2(&job.position(), &moves, PASS2_NODES, &cancel)
+                    .ok()
+                    .flatten()
+            })
+            .ok()
+    }
+}
+
+/// The third engine's speculation (`maybe_spec3`).
+#[derive(Default)]
+struct Spec3 {
+    guess: Option<Vec<String>>,
+    last: Option<Values>,
+    target: Option<Vec<String>>,
+    run: Option<(Arc<AtomicBool>, JoinHandle<Option<Values>>)>,
+    starts: u32,
+}
+
+type Spec3Shared = (Arc<Stockfish>, Arc<Mutex<Spec3>>);
+
+/// As soon as B's top 3 and a completed pass-1 iteration are both known, the
+/// list they give is searched on the third engine when it differs from the
+/// top 3 alone; a newer iteration that changes the list restarts it.
+fn spec3_update(
+    shared: &Spec3Shared,
+    job: &SfJob,
+    guess: Option<&[String]>,
+    last: Option<&Values>,
+) {
+    let Ok(mut st) = shared.1.lock() else {
+        return;
+    };
+    if let Some(g) = guess {
+        st.guess = Some(g.to_vec());
+    }
+    if let Some(v) = last {
+        st.last = Some(v.clone());
+    }
+    let list = {
+        let (Some(g), Some(last)) = (&st.guess, &st.last) else {
+            return;
+        };
+        let list = v2_candidates(g, last);
+        if list.len() < MIN_PASS2 || list == *g {
+            return;
+        }
+        list
+    };
+    if st.target.as_ref() == Some(&list) {
+        return;
+    }
+    if let Some((cancel, h)) = st.run.take() {
+        cancel.store(true, Ordering::SeqCst);
+        let _ = h.join();
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    if let Some(h) = job.spawn_pass2(&shared.0, list.clone(), Arc::clone(&cancel)) {
+        st.run = Some((cancel, h));
+        st.target = Some(list);
+        st.starts += 1;
+    }
+}
+
+/// The third engine's values when its list is `cands`.
+fn spec3_take(shared: &Spec3Shared, cands: &[String]) -> Option<Values> {
+    let mut st = shared.1.lock().ok()?;
+    if st.target.as_deref() != Some(cands) {
+        return None;
+    }
+    let (_, h) = st.run.take()?;
+    h.join().ok().flatten()
+}
+
+/// Stops an obsolete speculation, so the third engine is free.
+fn spec3_stop(shared: &Spec3Shared) {
+    if let Ok(mut st) = shared.1.lock() {
+        if let Some((cancel, h)) = st.run.take() {
+            cancel.store(true, Ordering::SeqCst);
+            let _ = h.join();
+        }
+    }
+}
+
+/// Stops the third engine's speculation however the search ends.
+struct Spec3Guard(Option<Spec3Shared>);
+
+impl Drop for Spec3Guard {
+    fn drop(&mut self) {
+        if let Some(s) = &self.0 {
+            spec3_stop(s);
+        }
+    }
+}
+
+fn secs(t: Instant) -> f64 {
+    t.elapsed().as_secs_f64()
+}
+
+/// A position's network inputs (`Toby2Net.encode`).
+struct Enc {
+    legal: Vec<Move>,
+    uci: Vec<String>,
+    planes: Vec<f32>,
+    entries: Vec<MoveEntry>,
+}
+
+fn encode(net: &Net, game: &Game) -> Result<Enc, SearchError> {
+    let position = game.position();
+    let legal = position.legal_moves();
+    let e = encoding::encode(game, net.meta().lc0_input_format);
+    let entries = vocab::move_entries(&legal, position.turn(), e.transform, &e.planes)
+        .ok_or(SearchError::Vocabulary)?;
+    Ok(Enc {
+        uci: legal.iter().map(|m| m.uci()).collect(),
+        legal,
+        planes: e.planes,
+        entries,
+    })
+}
+
+/// `Toby2Net.heads`: log-probabilities over the legal moves and W/D/L.
+fn heads(
+    net: &Net,
+    tokens: &Tokens,
+    enc: &Enc,
+    fr: &[f32],
+    summ: &[f32; N_SUMMARY],
+) -> Result<(Vec<f32>, [f32; 3]), SearchError> {
+    let idx: Vec<i64> = enc.entries.iter().map(|e| e.idx).collect();
+    let sqf: Vec<i64> = enc.entries.iter().map(|e| e.sqf).collect();
+    let sqt: Vec<i64> = enc.entries.iter().map(|e| e.sqt).collect();
+    let out = net.policy(tokens, 0, &idx, &sqf, &sqt, fr, summ)?;
+    Ok((log_softmax(&out.logits), softmax3(out.wdl)))
+}
+
+/// What the body thread hands over.
+struct Body {
+    enc: Enc,
+    tokens: Tokens,
+    masked_logp: Vec<f32>,
+    guess: Vec<String>,
+    spec: Option<JoinHandle<Option<Values>>>,
+    timings: Vec<(&'static str, f64)>,
+}
+
+/// The body thread: encoding, B's body, the masked heads, B's top 3, the
+/// speculative pass 2 on the second engine and the third one's update.
+fn body_pass(
+    net: &Net,
+    game: &Game,
+    ctx: &Context,
+    job: &SfJob,
+    spec: Option<&Arc<Stockfish>>,
+    spec3: Option<&Spec3Shared>,
+    t0: Instant,
+) -> Result<Body, SearchError> {
+    let te = Instant::now();
+    let enc = encode(net, game)?;
+    let t_encode = secs(te);
+    let tb = Instant::now();
+    let extra = ctx.inputs();
+    let tokens = net.body(&enc.planes, &extra, 1)?;
+    let t_body = secs(tb);
+    let (fr, summ) = value_features(enc.uci.len(), None, ctx.elo, &extra[..N_RATING]);
+    let (masked_logp, _) = heads(net, &tokens, &enc, &fr, &summ)?;
+    let guess = top_moves(&enc.uci, &masked_logp, NETWORK_CANDIDATES);
+    let spec = spec
+        .filter(|_| guess.len() >= MIN_PASS2)
+        .and_then(|e| job.spawn_pass2(e, guess.clone(), Arc::clone(&job.stop)));
+    if let Some(s3) = spec3 {
+        spec3_update(s3, job, Some(&guess), None);
+    }
+    let timings = vec![
+        ("encode", t_encode),
+        ("body", t_body),
+        ("candidates_known", secs(t0)),
+    ];
+    Ok(Body {
+        enc,
+        tokens,
+        masked_logp,
+        guess,
+        spec,
+        timings,
+    })
+}
+
+/// Result of pass 2.
+enum Pass2 {
+    /// Fewer than two candidates: no pass 2.
+    Skipped,
+    Done(Values),
+    Stopped,
+}
+
+/// Pass 2 of `Toby2Search.run`: the second engine's result when the
+/// candidates are B's top 3, else the third engine's when its list is the
+/// same, else a search on the main engine.
+fn extension(
+    main: &Stockfish,
+    job: &SfJob,
+    spec: Option<JoinHandle<Option<Values>>>,
+    spec3: Option<&Spec3Shared>,
+    guess: &[String],
+    cands: &[String],
+) -> (Result<Pass2, StockfishError>, Vec<(&'static str, f64)>) {
+    let mut tm = Vec::new();
+    if cands.len() < MIN_PASS2 {
+        return (Ok(Pass2::Skipped), tm);
+    }
+    let mut ext = spec
+        .filter(|_| cands == guess)
+        .and_then(|h| h.join().ok().flatten());
+    tm.push(("spec_used", if ext.is_some() { 1.0 } else { 0.0 }));
+    if ext.is_none() {
+        if let Some(s3) = spec3 {
+            ext = spec3_take(s3, cands);
+            tm.push(("spec3_used", if ext.is_some() { 1.0 } else { 0.0 }));
+        }
+    }
+    if ext.is_none() {
+        match main.pass2(&job.position(), cands, PASS2_NODES, &job.stop) {
+            Ok(v) => ext = v,
+            Err(e) => return (Err(e), tm),
+        }
+    }
+    (Ok(ext.map_or(Pass2::Stopped, Pass2::Done)), tm)
+}
+
+/// The children's W/D/L computed during pass 2.
+struct Prefetch {
+    got: Vec<(String, [f64; 3])>,
+    error: Option<String>,
+}
+
+/// Network B with Stockfish's values (or alone), the children, Deepening and
+/// the fallbacks of one engine process.
+pub struct Searcher {
+    net: Arc<Net>,
+    engines: Option<Engines>,
+    label: Vec<(String, String)>,
+    /// Where the dump lines go (`TOBY2_DUMP`), None: no dump.
+    dump: Option<PathBuf>,
+}
+
+impl Searcher {
+    /// `engines` None: no Stockfish, B answers alone with its value inputs
+    /// masked (the reference says so). `label`: the keys and values the path
+    /// line starts with (`network`, `sha256`, `source_model`, `runtime`,
+    /// `device`, `dtype` of `Toby2Net.label`). The dump file is `TOBY2_DUMP`'s.
+    pub fn new(net: Arc<Net>, engines: Option<Engines>, label: Vec<(String, String)>) -> Searcher {
+        Searcher {
+            net,
+            engines,
+            label,
+            dump: dump::path_from_env(),
+        }
+    }
+
+    /// Sends the dump lines to `path` instead (None: no dump).
+    pub fn set_dump(&mut self, path: Option<PathBuf>) {
+        self.dump = path;
+    }
+
+    pub fn net(&self) -> &Arc<Net> {
+        &self.net
+    }
+
+    pub fn engines(&self) -> Option<&Engines> {
+        self.engines.as_ref()
+    }
+
+    fn path(&self, valued: bool) -> Vec<(String, String)> {
+        let mut p = self.label.clone();
+        let (c, v) = if valued {
+            ("Network", "Stockfish V2")
+        } else {
+            ("-", "masked")
+        };
+        p.push(("candidates".to_string(), c.to_string()));
+        p.push(("values".to_string(), v.to_string()));
+        p
+    }
+
+    /// An answer of B's heads (`logp`, `prior`, `wdl`) before the values.
+    fn answer(
+        &self,
+        game: &Game,
+        ctx: &Context,
+        enc: Enc,
+        out: (Vec<f32>, Vec<f32>, [f32; 3]),
+        valued: bool,
+    ) -> Answer {
+        let (logp, prior, wdl) = out;
+        Answer {
+            fen: game.position().fen(),
+            moves: game.moves().iter().map(|m| m.uci()).collect(),
+            elo: ctx.elo,
+            elo_opp: ctx.elo_opp,
+            legal: enc.uci,
+            logp,
+            prior,
+            wdl,
+            values: None,
+            base: None,
+            candidates: None,
+            beta: 0.0,
+            path: self.path(valued),
+            timings: Vec::new(),
+            children: None,
+            children_error: None,
+        }
+    }
+
+    /// Network B alone, every value input masked (`run(values=False)`): the
+    /// provisional block (shown at once before a search with values, when
+    /// Provisional Lines is on, in analysis without clocks and unmuted), the
+    /// answer under `VALUES_MIN_SECONDS` or without Stockfish, the fallback.
+    pub fn network_alone(
+        &self,
+        game: &Game,
+        settings: &Settings,
+        go: &Go,
+    ) -> Result<Answer, SearchError> {
+        self.masked(game, &context(game, settings, go))
+    }
+
+    fn masked(&self, game: &Game, ctx: &Context) -> Result<Answer, SearchError> {
+        let t0 = Instant::now();
+        let enc = encode(&self.net, game)?;
+        let extra = ctx.inputs();
+        let tokens = self.net.body(&enc.planes, &extra, 1)?;
+        let t_body = secs(t0);
+        let (fr, summ) = value_features(enc.uci.len(), None, ctx.elo, &extra[..N_RATING]);
+        let (logp, wdl) = heads(&self.net, &tokens, &enc, &fr, &summ)?;
+        let mut a = self.answer(game, ctx, enc, (logp.clone(), logp, wdl), false);
+        a.timings = vec![("body", t_body), ("total", secs(t0))];
+        Ok(a)
+    }
+
+    /// One Toby 2 search (`_search_t2` without its displays). Ok(None): stopped
+    /// before the answer, or Stockfish ended without a value for every move:
+    /// the caller answers with [`Searcher::fallback`]. When `stop` is set as
+    /// this returns an answer, the reference plays it without its final block.
+    /// Writes the dump line when the searcher has a dump file.
+    pub fn search(
+        &self,
+        game: &Game,
+        settings: &Settings,
+        go: &Go,
+        stop: &Arc<AtomicBool>,
+    ) -> Result<Option<Answer>, SearchError> {
+        if game.position().legal_moves().is_empty() {
+            return Err(SearchError::NoLegalMove);
+        }
+        let t0 = Instant::now();
+        let ctx = context(game, settings, go);
+        let children = wants_children(settings, go);
+        let valued = go.budget.is_none_or(|b| b >= VALUES_MIN_SECONDS);
+        let (mut ans, prefetch) = match self.engines.as_ref().filter(|_| valued) {
+            Some(eng) => match self.valued(eng, game, &ctx, children, stop)? {
+                Some(r) => r,
+                None => return Ok(None),
+            },
+            None => (self.masked(game, &ctx)?, None),
+        };
+        if stop.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
+        if let Some(values) = &ans.values {
+            let v = aligned(values, &ans.legal)?;
+            let (lq, beta) = math::blunder_penalty(&ans.logp, &v, ctx.elo, settings.cadence);
+            ans.logp = lq;
+            ans.beta = beta;
+            let text = if beta > 0.0 {
+                format!("beta {beta:.4}")
+            } else {
+                "off for this cadence / rating".to_string()
+            };
+            ans.path.push(("blunder_penalty".to_string(), text));
+        }
+        let clock = if go.clock.is_some() {
+            "game clocks"
+        } else {
+            "cadence only"
+        };
+        for (k, v) in [
+            ("product", math::PRODUCT),
+            ("config_sha256", math::CONFIG_SHA256),
+            ("cadence", cadence_name(settings.cadence)),
+            ("clock", clock),
+            ("head", "-"),
+        ] {
+            ans.path.push((k.to_string(), v.to_string()));
+        }
+        if children && ans.values.is_some() && !stop.load(Ordering::SeqCst) {
+            let tk = Instant::now();
+            match self.finish_children(game, &ans, &ctx, prefetch, settings.cadence) {
+                Ok(c) => ans.children = Some(c),
+                Err(e) => ans.children_error = Some(e.to_string()),
+            }
+            ans.timings.push(("children_finish", secs(tk)));
+        }
+        ans.timings.push(("answer", secs(t0)));
+        if let Some(path) = &self.dump {
+            dump::append(path, &dump::search_line(&ans));
+        }
+        Ok(Some(ans))
+    }
+
+    /// `Toby2Search.run` with values: see the module documentation.
+    fn valued(
+        &self,
+        eng: &Engines,
+        game: &Game,
+        ctx: &Context,
+        children: bool,
+        stop: &Arc<AtomicBool>,
+    ) -> Result<Option<(Answer, Option<Prefetch>)>, SearchError> {
+        let t0 = Instant::now();
+        let job = SfJob::new(game, stop);
+        let n_legal = game.position().legal_moves().len();
+        let spec3: Option<Spec3Shared> = eng
+            .spec3
+            .as_ref()
+            .map(|e| (Arc::clone(e), Arc::new(Mutex::new(Spec3::default()))));
+        let _guard = Spec3Guard(spec3.clone());
+        let body = {
+            let (net, game, ctx, job, spec, s3) = (
+                Arc::clone(&self.net),
+                game.clone(),
+                *ctx,
+                job.clone(),
+                eng.spec.clone(),
+                spec3.clone(),
+            );
+            thread::Builder::new()
+                .name("toby2-body".to_string())
+                .spawn(move || body_pass(&net, &game, &ctx, &job, spec.as_ref(), s3.as_ref(), t0))
+                .map_err(|_| SearchError::Thread)?
+        };
+        let tp = Instant::now();
+        let pass1 = eng.main.pass1(
+            &job.position(),
+            n_legal,
+            PASS1_NODES,
+            stop,
+            &mut |_: u32, v: &Values| {
+                if let Some(s3) = &spec3 {
+                    spec3_update(s3, &job, None, Some(v));
+                }
+            },
+        );
+        let mut tm = vec![("sf_pass1", secs(tp))];
+        let mut body = body.join().map_err(|_| SearchError::Thread)??;
+        tm.append(&mut body.timings);
+        let Some(base) = pass1?.map(|r| r.values) else {
+            return Ok(None);
+        };
+        let cands = v2_candidates(&body.guess, &base);
+        let t2 = Instant::now();
+        let p2 = {
+            let (main, job, spec, s3, guess, c) = (
+                Arc::clone(&eng.main),
+                job.clone(),
+                body.spec.take(),
+                spec3.clone(),
+                body.guess.clone(),
+                cands.clone(),
+            );
+            thread::Builder::new()
+                .name("toby2-pass2".to_string())
+                .spawn(move || extension(&main, &job, spec, s3.as_ref(), &guess, &c))
+                .map_err(|_| SearchError::Thread)?
+        };
+        let prefetch = children.then(|| self.prefetch_children(game, &body, &base, ctx));
+        let (ext, mut tm2) = p2.join().map_err(|_| SearchError::Thread)?;
+        tm.append(&mut tm2);
+        tm.push(("sf_pass2_wait", secs(t2)));
+        if let Some(s3) = &spec3 {
+            spec3_stop(s3);
+        }
+        let mut values = base.clone();
+        match ext? {
+            Pass2::Stopped => return Ok(None),
+            Pass2::Skipped => {}
+            Pass2::Done(ext) => {
+                for (u, cp) in ext {
+                    if let Some(e) = values.iter_mut().find(|(v, _)| *v == u) {
+                        e.1 = cp;
+                    }
+                }
+            }
+        }
+        let th = Instant::now();
+        let extra = ctx.inputs();
+        let v = aligned(&values, &body.enc.uci)?;
+        let (fr, summ) = value_features(n_legal, Some(&v), ctx.elo, &extra[..N_RATING]);
+        let (logp, wdl) = heads(&self.net, &body.tokens, &body.enc, &fr, &summ)?;
+        tm.push(("heads", secs(th)));
+        tm.push(("total", secs(t0)));
+        let prior = std::mem::take(&mut body.masked_logp);
+        let mut a = self.answer(game, ctx, body.enc, (logp, prior, wdl), true);
+        a.path
+            .push(("candidate_pass".to_string(), "masked".to_string()));
+        a.values = Some(values);
+        a.base = Some(base);
+        a.candidates = Some(cands);
+        a.timings = tm;
+        Ok(Some((a, prefetch)))
+    }
+
+    /// `T2Children.on_base`: B's heads on the pass-1 values, their `child_set`
+    /// (plus Stockfish's best move), those children's W/D/L.
+    fn prefetch_children(
+        &self,
+        game: &Game,
+        body: &Body,
+        base: &Values,
+        ctx: &Context,
+    ) -> Prefetch {
+        let run = || -> Result<Vec<(String, [f64; 3])>, SearchError> {
+            let extra = ctx.inputs();
+            let v = aligned(base, &body.enc.uci)?;
+            let (fr, summ) = value_features(v.len(), Some(&v), ctx.elo, &extra[..N_RATING]);
+            let (lp, _) = heads(&self.net, &body.tokens, &body.enc, &fr, &summ)?;
+            let extra_moves: Vec<&str> = best_valued(base).into_iter().collect();
+            let moves = child_set(&body.enc.uci, &lp, &extra_moves);
+            self.children_wdl(
+                game,
+                &body.enc.legal,
+                &body.enc.uci,
+                &moves,
+                &ctx.child(),
+                &[],
+            )
+        };
+        match run() {
+            Ok(got) => Prefetch { got, error: None },
+            Err(e) => Prefetch {
+                got: Vec::new(),
+                error: Some(e.to_string()),
+            },
+        }
+    }
+
+    /// `Toby2Net.child_wdl` on the moves of `moves` that neither end the game
+    /// nor are in `have`: (W, D, L) of the root mover, batches of `CHILD_BATCH`.
+    fn children_wdl(
+        &self,
+        game: &Game,
+        legal: &[Move],
+        uci: &[String],
+        moves: &[String],
+        ctx_child: &Context,
+        have: &[(String, [f64; 3])],
+    ) -> Result<Vec<(String, [f64; 3])>, SearchError> {
+        let position = game.position();
+        let todo: Vec<(&String, Move)> = moves
+            .iter()
+            .filter(|u| !have.iter().any(|(h, _)| h == *u))
+            .filter_map(|u| {
+                let m = legal[uci.iter().position(|x| x == u)?];
+                terminal_wdl(position, m).is_none().then_some((u, m))
+            })
+            .collect();
+        let fmt = self.net.meta().lc0_input_format;
+        let extra = ctx_child.inputs();
+        let mut out = Vec::with_capacity(todo.len());
+        for part in todo.chunks(CHILD_BATCH) {
+            let n = part.len();
+            let mut planes = Vec::with_capacity(n * encoding::PLANES * 64);
+            for (_, m) in part {
+                let mut child = game.clone();
+                child.push(*m);
+                planes.extend(encoding::encode(&child, fmt).planes);
+            }
+            let tokens = self.net.body(&planes, &extra.repeat(n), n)?;
+            let wdl = self.net.value(&tokens, &MASKED_SUMMARY.repeat(n))?;
+            for ((u, _), row) in part.iter().zip(wdl) {
+                // The child's (loss, draw, win) is the root mover's (W, D, L).
+                out.push(((*u).clone(), softmax3(row).map(f64::from)));
+            }
+        }
+        Ok(out)
+    }
+
+    /// `T2Children.finish` on the final distribution.
+    fn finish_children(
+        &self,
+        game: &Game,
+        ans: &Answer,
+        ctx: &Context,
+        prefetch: Option<Prefetch>,
+        cadence: Cadence,
+    ) -> Result<Children, SearchError> {
+        let values = ans
+            .values
+            .as_ref()
+            .ok_or_else(|| SearchError::MissingValues(Vec::new()))?;
+        let probs = ans.probabilities();
+        let top = first_max(
+            ans.legal
+                .iter()
+                .map(String::as_str)
+                .zip(probs.iter().copied()),
+        );
+        let extra: Vec<&str> = top.into_iter().chain(best_valued(values)).collect();
+        let moves = child_set(&ans.legal, &ans.logp, &extra);
+        let Prefetch { got, error } = prefetch.unwrap_or(Prefetch {
+            got: Vec::new(),
+            error: None,
+        });
+        let legal = game.position().legal_moves();
+        let after = self.children_wdl(game, &legal, &ans.legal, &moves, &ctx.child(), &got)?;
+        let position = game.position();
+        let mut raw = Vec::with_capacity(moves.len());
+        for u in &moves {
+            let i = ans
+                .legal
+                .iter()
+                .position(|l| l == u)
+                .ok_or(SearchError::Vocabulary)?;
+            let w = terminal_wdl(position, legal[i])
+                .or_else(|| {
+                    got.iter()
+                        .chain(&after)
+                        .find(|(v, _)| v == u)
+                        .map(|(_, w)| *w)
+                })
+                .ok_or_else(|| SearchError::ChildMissing(u.clone()))?;
+            raw.push(w);
+        }
+        let dist: Vec<(String, f64)> = ans.legal.iter().cloned().zip(probs).collect();
+        let mut c = summarize_children(
+            &moves,
+            &raw,
+            &dist,
+            values,
+            ctx.elo,
+            ctx.elo_opp,
+            math::y60_rule(cadence),
+        );
+        c.prefetched = got.len();
+        c.computed_after = after.len();
+        c.prefetch_error = error;
+        Ok(c)
+    }
+
+    /// Option Deepening (`go infinite`, after the final block): the next
+    /// positions' own searches, muted, blended into the listed moves' W/D/L;
+    /// None when Deepening does not apply, no move is listed, or `stop` came
+    /// first. Writes the `deepened` dump line.
+    pub fn deepen(
+        &self,
+        game: &Game,
+        settings: &Settings,
+        go: &Go,
+        root: &Answer,
+        stop: &Arc<AtomicBool>,
+    ) -> Option<Deepened> {
+        if !(go.infinite && settings.deepening && settings.move_evals) {
+            return None;
+        }
+        let kids = root.children.as_ref()?;
+        let dist: Vec<(String, f64)> = root
+            .legal
+            .iter()
+            .cloned()
+            .zip(root.probabilities())
+            .collect();
+        let views: Vec<(String, (f64, f64))> = kids
+            .moves
+            .iter()
+            .cloned()
+            .zip(kids.evals.iter().copied())
+            .collect();
+        let rule = math::y60_rule(settings.cadence);
+        let raw: Vec<(String, Y60Raw)> = match (rule, &root.values) {
+            (Some(_), Some(values)) => kids
+                .moves
+                .iter()
+                .zip(&kids.raw)
+                .map(|(u, w)| {
+                    let y = Y60Raw {
+                        wdl: *w,
+                        value: value_of(values, u).map(f64::from),
+                        e_child: root.elo_opp,
+                        e_opp: root.elo,
+                    };
+                    (u.clone(), y)
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        // The nested searches keep the root's clocks as they are (`CLOCK`).
+        let nested_go = Go {
+            budget: None,
+            infinite: false,
+            ..*go
+        };
+        let stopped = || stop.load(Ordering::SeqCst);
+        let mut evaluate = |u: &str| {
+            if stopped() {
+                return ControlFlow::Break(());
+            }
+            let Ok(m) = game.position().parse_uci(u) else {
+                return ControlFlow::Continue(None);
+            };
+            let mut child = game.clone();
+            child.push(m);
+            if child.is_game_over() {
+                return ControlFlow::Continue(None);
+            }
+            let r = self.search(&child, settings, &nested_go, stop);
+            if stopped() {
+                return ControlFlow::Break(());
+            }
+            ControlFlow::Continue(match r {
+                Ok(Some(a)) => Some(a.position_eval(settings.position_eval)),
+                _ => None,
+            })
+        };
+        let d = deepen_blend(&root.fen, &dist, &views, &raw, rule, &mut evaluate)?;
+        if stopped() {
+            return None;
+        }
+        if let Some(path) = &self.dump {
+            dump::append(path, &dump::deepened_line(&d));
+        }
+        Some(d)
+    }
+
+    /// `t2_fallback_answer`: the move when [`Searcher::search`] gave none: the
+    /// provisional block's if it was shown for this position and `stop` came,
+    /// else B alone (masked), else Stockfish's best at `PASS1_NODES`, else the
+    /// first legal move.
+    pub fn fallback(
+        &self,
+        game: &Game,
+        settings: &Settings,
+        go: &Go,
+        provisional: Option<&Answer>,
+        stop: &Arc<AtomicBool>,
+    ) -> Fallback {
+        let fen = game.position().fen();
+        if let Some(p) = provisional.filter(|p| p.fen == fen && stop.load(Ordering::SeqCst)) {
+            return Fallback {
+                best_move: p.best_move().to_string(),
+                kind: FallbackKind::Provisional,
+                answer: None,
+                error: None,
+            };
+        }
+        let error = match self.network_alone(game, settings, go) {
+            Ok(mut a) => {
+                a.path
+                    .push(("fallback".to_string(), "network alone".to_string()));
+                return Fallback {
+                    best_move: a.best_move().to_string(),
+                    kind: FallbackKind::Network,
+                    answer: Some(a),
+                    error: None,
+                };
+            }
+            Err(e) => e.to_string(),
+        };
+        let legal = game.position().legal_moves();
+        let mut fb = Fallback {
+            best_move: legal
+                .first()
+                .map_or_else(|| NULL_MOVE.to_string(), |m| m.uci()),
+            kind: FallbackKind::FirstLegal,
+            answer: None,
+            error: Some(error),
+        };
+        if let Some(eng) = &self.engines {
+            let job = SfJob::new(game, stop);
+            if let Ok(Some(r)) = eng.main.pass1(
+                &job.position(),
+                legal.len(),
+                PASS1_NODES,
+                stop,
+                &mut |_: u32, _: &Values| {},
+            ) {
+                if let Some(u) = best_valued(&r.values) {
+                    fb.best_move = u.to_string();
+                    fb.kind = FallbackKind::Stockfish;
+                }
+            }
+        }
+        fb
+    }
+}
+
+/// Which fallback gave the move.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FallbackKind {
+    /// The provisional block's move (stopped before the full answer).
+    Provisional,
+    /// B alone, value inputs masked (path gets `fallback: network alone`).
+    Network,
+    /// Stockfish's best move at `PASS1_NODES` (network unavailable).
+    Stockfish,
+    /// The first legal move.
+    FirstLegal,
+}
+
+/// The move of `t2_fallback_answer` and what gave it.
+#[derive(Clone, Debug)]
+pub struct Fallback {
+    pub best_move: String,
+    pub kind: FallbackKind,
+    /// B's answer when it gave the move.
+    pub answer: Option<Answer>,
+    /// Why B alone could not answer.
+    pub error: Option<String>,
+}
