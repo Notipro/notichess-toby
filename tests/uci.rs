@@ -711,7 +711,7 @@ fn same_line(a: &str, b: &str) -> bool {
             if x == y {
                 return true;
             }
-            let num = |t: &str| t.trim_end_matches('%').parse::<f64>().ok();
+            let num = |t: &str| t.trim_matches(['(', ')', '%']).parse::<f64>().ok();
             match (num(x), num(y)) {
                 (Some(p), Some(q)) => {
                     let integer = !x.contains('.') && !y.contains('.');
@@ -766,7 +766,8 @@ fn replay(s: &mut Session, sent: &[String]) -> Vec<String> {
     let infinite = sent
         .iter()
         .any(|l| l.starts_with("go") && l.contains("infinite"));
-    for l in sent {
+    // The record's `stop` is sent after the final block, not at once.
+    for l in sent.iter().filter(|l| *l != "stop") {
         s.send(l);
     }
     if !infinite {
