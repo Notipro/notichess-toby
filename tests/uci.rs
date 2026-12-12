@@ -715,7 +715,11 @@ fn same_line(a: &str, b: &str) -> bool {
             match (num(x), num(y)) {
                 (Some(p), Some(q)) => {
                     let integer = !x.contains('.') && !y.contains('.');
-                    let tol = if integer {
+                    // A percentage is shown to one decimal: a probability within
+                    // the network's tolerance can round the other way.
+                    let tol = if x.ends_with('%') {
+                        0.11
+                    } else if integer {
                         1.0f64.max(0.002 * p.abs())
                     } else {
                         2e-3 + 2e-3 * p.abs()
