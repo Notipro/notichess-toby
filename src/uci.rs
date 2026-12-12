@@ -451,7 +451,11 @@ fn option_lines(default_display: Display) -> Vec<String> {
         "option name White Rating type spin default 0 min 0 max 3600".to_string(),
         "option name Black Rating type spin default 0 min 0 max 3600".to_string(),
         combo("Rating Source", "FIDE", &sources),
-        combo("Time Control", "Classical", &["Classical", "Rapid", "Blitz"]),
+        combo(
+            "Time Control",
+            "Classical",
+            &["Classical", "Rapid", "Blitz"],
+        ),
         combo("Display", default_display.name(), &displays),
         "option name MultiPV type spin default 500 min 1 max 500".to_string(),
         "option name UCI_ShowWDL type check default true".to_string(),
@@ -854,8 +858,7 @@ impl Job {
                     elapsed_ms: self.elapsed_ms(),
                 };
                 let options = self.opts.display_options();
-                let lines =
-                    shown.without_trace(|s| s.emit(self.game.position(), &options, &block));
+                let lines = shown.without_trace(|s| s.emit(self.game.position(), &options, &block));
                 self.out.lines(&lines);
                 Some(a)
             }

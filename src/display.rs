@@ -120,6 +120,8 @@ pub fn wdl_text(wl: f64, d: f64) -> String {
 }
 
 type Row<'a> = (&'a String, f64);
+/// A move, its probability, its (W - L, D) when evaluated.
+type Scored<'a> = (&'a String, f64, Option<(f64, f64)>);
 
 impl Shown {
     /// Runs a block that must leave no Nibbler list behind (the provisional
@@ -281,14 +283,11 @@ impl Shown {
                 ));
             }
             Display::Standard | Display::ChessBase => {
-                let mut rows: Vec<(&String, f64, Option<(f64, f64)>)> =
-                    items.iter().map(|(u, p)| (*u, *p, ev(u))).collect();
+                let mut rows: Vec<Scored> = items.iter().map(|(u, p)| (*u, *p, ev(u))).collect();
                 if fmt == Display::Standard {
                     // Best evaluation first; a move without one sorts last (-9), as in the reference.
                     rows.sort_by(|a, c| {
-                        let key = |r: &(&String, f64, Option<(f64, f64)>)| {
-                            -r.2.map_or(-9.0, |v| v.0)
-                        };
+                        let key = |r: &Scored| -r.2.map_or(-9.0, |v| v.0);
                         key(a).total_cmp(&key(c))
                     });
                 }
