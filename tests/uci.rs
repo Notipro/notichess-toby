@@ -816,8 +816,12 @@ fn parity(display: &str) {
         let same = got.len() == want.len() && got.iter().zip(&want).all(|(a, b)| same_line(a, b));
         if !same {
             wrong += 1;
+            let commands: Vec<&String> = sent
+                .iter()
+                .filter(|l| !l.starts_with("setoption") && !l.starts_with("position"))
+                .collect();
             eprintln!(
-                "{id}: differs\n--- got\n{}\n--- want\n{}",
+                "{id}: differs, sent {commands:?}\n--- got\n{}\n--- want\n{}",
                 got.join("\n"),
                 want.join("\n")
             );
