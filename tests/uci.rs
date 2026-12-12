@@ -662,6 +662,12 @@ fn a_network_with_another_fingerprint_is_refused() {
 /// `received` is compared after the contract's normalisation: volatile lines
 /// and pairs removed, the path line without the network's label.
 fn normalize(line: &str) -> Option<String> {
+    // The reference's records place `readyok` and the answer to a setoption
+    // (sent before it) by the harness's reading order, not by the engine's:
+    // both are left out on each side, and tested on their own above.
+    if line == "readyok" || line.starts_with("info string Toby: the option Rating no longer") {
+        return None;
+    }
     if line.starts_with("info string toby timing") || line.starts_with("info string toby alive") {
         return None;
     }
@@ -803,9 +809,6 @@ fn parity(display: &str) {
             .iter()
             .filter_map(|l| normalize(l))
             .collect();
-        // The reference's record starts at the first readyok.
-        let from = got.iter().position(|l| l == "readyok").unwrap_or(0);
-        let got = &got[from..];
         let same = got.len() == want.len() && got.iter().zip(&want).all(|(a, b)| same_line(a, b));
         if !same {
             wrong += 1;
