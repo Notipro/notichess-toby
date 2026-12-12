@@ -117,13 +117,14 @@ fn parity_with_the_reference_vocabulary() {
         assert_eq!(entries.len(), expected.len(), "moves, case {id}");
         for ((m, e), x) in legal.iter().zip(&entries).zip(expected) {
             assert_eq!(Some(m.uci().as_str()), x["uci"].as_str(), "uci, case {id}");
-            let got = (e.idx, e.sqf, e.sqt);
-            let want = (x["idx"].as_i64(), x["sqf"].as_i64(), x["sqt"].as_i64());
-            assert_eq!(
-                (Some(got.0), Some(got.1), Some(got.2)),
-                want,
-                "move {m}, case {id}"
+            let got = (Some(e.vocab as i64), Some(e.idx), Some(e.sqf), Some(e.sqt));
+            let want = (
+                x["vi"].as_i64(),
+                x["idx"].as_i64(),
+                x["sqf"].as_i64(),
+                x["sqt"].as_i64(),
             );
+            assert_eq!(got, want, "vi, idx, sqf, sqt of {m}, case {id}");
         }
     }
     eprintln!("vocab parity: {} positions", rows.len());

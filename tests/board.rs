@@ -3,8 +3,9 @@
 //! Board: parity with python-chess on the reference fixtures (`board.jsonl`),
 //! perft, and hand-checked cases of python-chess's order, SAN and FEN.
 
-use notichess_toby::board::{Game, Move, Position};
-use serde_json::Value;
+use notichess_toby::board::{Color, Game, Move, Position};
+use notichess_toby::encoding::lc0_history;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -84,69 +85,48 @@ fn game_of(case: &Value) -> Game {
     game
 }
 
-fn strings(v: &Value) -> Vec<String> {
-    v.as_array()
-        .expect("array")
-        .iter()
-        .map(|s| s.as_str().expect("string").to_string())
-        .collect()
+/// `golden.board_record` computed by the port.
+fn board_record(game: &Game) -> Value {
+    let p = game.position();
+    let legal = p.legal_moves();
+    let hist = lc0_history(game);
+    // As toby_uci.T2Children: the child without the game's move stack.
+    let mut terminal = serde_json::Map::new();
+    for &m in &legal {
+        let mut child = Game::new(p.clone());
+        child.push(m);
+        if child.position().is_checkmate() {
+            terminal.insert(m.uci(), "checkmate".into());
+        } else if child.is_game_over() {
+            terminal.insert(m.uci(), "game_over".into());
+        }
+    }
+    json!({
+        "fen": p.fen(),
+        "legal": legal.iter().map(|m| m.uci()).collect::<Vec<_>>(),
+        "san": legal.iter().map(|&m| p.san(m)).collect::<Vec<_>>(),
+        "halfmove": p.halfmove_clock(),
+        "fullmove": p.fullmove_number(),
+        "ply": 2 * (p.fullmove_number() - 1) + u32::from(p.turn() == Color::Black),
+        "check": p.is_check(),
+        "checkmate": p.is_checkmate(),
+        "stalemate": p.is_stalemate(),
+        "insufficient_material": p.is_insufficient_material(),
+        "game_over": game.is_game_over(),
+        "repetitions": hist.iter().map(|h| h.reps).collect::<Vec<_>>(),
+        "ep": hist.iter().map(|h| h.ep).collect::<Vec<_>>(),
+        "terminal": terminal,
+    })
 }
 
 #[test]
 fn parity_with_python_chess() {
     let rows = fixtures("board.jsonl");
     for (case, row) in &rows {
-        let game = game_of(case);
-        let p = game.position();
-        let id = &row["id"];
-        let legal = p.legal_moves();
-        assert_eq!(p.fen(), row["fen"].as_str().expect("fen"), "fen, case {id}");
-        assert_eq!(
-            legal.iter().map(|m| m.uci()).collect::<Vec<_>>(),
-            strings(&row["legal"]),
-            "legal, case {id}"
-        );
-        assert_eq!(
-            legal.iter().map(|&m| p.san(m)).collect::<Vec<_>>(),
-            strings(&row["san"]),
-            "san, case {id}"
-        );
-        assert_eq!(
-            Some(u64::from(p.halfmove_clock())),
-            row["halfmove"].as_u64(),
-            "halfmove, case {id}"
-        );
-        assert_eq!(
-            Some(u64::from(p.fullmove_number())),
-            row["fullmove"].as_u64(),
-            "fullmove, case {id}"
-        );
-        assert_eq!(
-            Some(p.is_check()),
-            row["check"].as_bool(),
-            "check, case {id}"
-        );
-        assert_eq!(
-            Some(p.is_checkmate()),
-            row["checkmate"].as_bool(),
-            "checkmate, case {id}"
-        );
-        assert_eq!(
-            Some(p.is_stalemate()),
-            row["stalemate"].as_bool(),
-            "stalemate, case {id}"
-        );
-        let reps: Vec<u64> = notichess_toby::encoding::lc0_history(&game)
-            .iter()
-            .map(|h| u64::from(h.reps))
-            .collect();
-        let expected: Vec<u64> = row["repetitions"]
-            .as_array()
-            .expect("repetitions")
-            .iter()
-            .filter_map(Value::as_u64)
-            .collect();
-        assert_eq!(reps, expected, "repetitions, case {id}");
+        let mine = board_record(&game_of(case));
+        for (key, value) in mine.as_object().expect("object") {
+            assert_eq!(value, &row[key], "{key}, case {}", row["id"]);
+        }
     }
     eprintln!("board parity: {} positions", rows.len());
 }

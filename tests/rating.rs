@@ -35,25 +35,6 @@ fn rating_files() -> Vec<Value> {
     out
 }
 
-fn platform(name: &str) -> Platform {
-    match name {
-        "fide" => Platform::Fide,
-        "chesscom" => Platform::ChessCom,
-        "lichess" => Platform::Lichess,
-        other => panic!("platform {other}"),
-    }
-}
-
-fn cadence(name: &str) -> Cadence {
-    match name {
-        "bullet" => Cadence::Bullet,
-        "blitz" => Cadence::Blitz,
-        "rapid" => Cadence::Rapid,
-        "classical" => Cadence::Classical,
-        other => panic!("cadence {other}"),
-    }
-}
-
 fn f(v: &Value) -> f64 {
     v.as_f64().expect("number")
 }
@@ -62,30 +43,25 @@ fn s(v: &Value) -> &str {
     v.as_str().expect("string")
 }
 
+fn source(v: &Value) -> RatingSource {
+    RatingSource::from_name(s(v)).unwrap_or_else(|| panic!("source {v}"))
+}
+
+/// `golden.rating_fixtures`: `strength_E` per source and rating, and
+/// `side_ratings` (E, the opponent's E or null, the venue) per option set.
 #[test]
 fn parity_with_the_reference_conversions() {
     let mut n = 0;
     for file in rating_files() {
         for x in file["to_fide"].as_array().into_iter().flatten() {
-            let got = to_fide(
-                f(&x["rating"]),
-                platform(s(&x["platform"])),
-                cadence(s(&x["cadence"])),
+            assert_eq!(
+                strength(f(&x["rating"]), source(&x["source"])),
+                f(&x["E"]),
+                "strength_E {x}"
             );
-            assert_eq!(got, Ok(f(&x["value"])), "to_fide {x}");
-            n += 1;
-        }
-        for x in file["from_fide"].as_array().into_iter().flatten() {
-            let got = from_fide(
-                f(&x["fide"]),
-                platform(s(&x["platform"])),
-                cadence(s(&x["cadence"])),
-            );
-            assert_eq!(got, Ok(f(&x["value"])), "from_fide {x}");
             n += 1;
         }
         for x in file["side_ratings"].as_array().into_iter().flatten() {
-            let source = RatingSource::from_name(s(&x["source"])).expect("source");
             let turn = if s(&x["turn"]) == "w" {
                 Color::White
             } else {
@@ -93,8 +69,21 @@ fn parity_with_the_reference_conversions() {
             };
             let white = x["white"].as_u64().expect("white") as u32;
             let black = x["black"].as_u64().expect("black") as u32;
-            let got = side_ratings(white, black, source, turn);
+            let src = source(&x["source"]);
+            let got = side_ratings(white, black, src, turn);
             assert_eq!(got, (f(&x["E"]), x["Eo"].as_f64()), "side_ratings {x}");
+            let cadence = match s(&x["time_control"]) {
+                "Classical" => Cadence::Classical,
+                "Rapid" => Cadence::Rapid,
+                "Blitz" => Cadence::Blitz,
+                other => panic!("time control {other}"),
+            };
+            let want = if s(&x["venue"]) == "online" {
+                Venue::Online
+            } else {
+                Venue::Otb
+            };
+            assert_eq!(venue(src, cadence), want, "venue {x}");
             n += 1;
         }
     }

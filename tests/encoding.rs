@@ -176,17 +176,40 @@ fn context_of(case: &Value, turn: Color) -> Context {
     }
 }
 
-fn numbers(v: &Value) -> Vec<f64> {
-    v.as_array()
-        .expect("array")
+/// docs/CONTRACT.md: f32 inputs computed with transcendental functions
+/// (`side`, `extra`) agree within this; everything else is identical.
+const TRANSCENDENTAL_TOLERANCE: f64 = 1e-6;
+
+/// Compares f32 values with the reference's within the contract's tolerance;
+/// returns how many differ at all (expected 0: the port follows torch's own
+/// operations, SLEEF's log1p included).
+fn close(mine: &[f32], theirs: &Value, what: &str, id: &Value) -> usize {
+    let theirs: Vec<f64> = theirs
+        .as_array()
+        .unwrap_or_else(|| panic!("{what}, case {id}: no array"))
         .iter()
         .map(|x| x.as_f64().expect("number"))
-        .collect()
+        .collect();
+    assert_eq!(mine.len(), theirs.len(), "{what} size, case {id}");
+    let mut inexact = 0;
+    for (k, (&a, &b)) in mine.iter().zip(&theirs).enumerate() {
+        let a = f64::from(a);
+        assert!(
+            (a - b).abs() <= TRANSCENDENTAL_TOLERANCE,
+            "{what}[{k}], case {id}: {a} against {b}"
+        );
+        if a != b {
+            inexact += 1;
+            eprintln!("{what}[{k}], case {id}: {a:e} against {b:e}");
+        }
+    }
+    inexact
 }
 
 #[test]
 fn parity_with_the_reference_encoding() {
     let rows = fixtures("encoding.jsonl");
+    let mut inexact = 0;
     for (case, row) in &rows {
         let id = &row["id"];
         let game = game_of(case);
@@ -213,16 +236,27 @@ fn parity_with_the_reference_encoding() {
             );
         }
         let ctx = context_of(case, game.position().turn());
-        let mine: Vec<f64> = ctx.inputs().iter().map(|&v| f64::from(v)).collect();
-        assert_eq!(mine, numbers(&row["extra"]), "extra, case {id}");
-        let child: Vec<f64> = ctx.child().inputs().iter().map(|&v| f64::from(v)).collect();
+        let (opts, go) = (&case["options"], &case["go"]);
         assert_eq!(
-            child,
-            numbers(&row["extra_child"]),
-            "extra_child, case {id}"
+            Some(ctx.elo),
+            row["E"].as_f64(),
+            "E, case {id}, {opts} go {go}"
         );
+        assert_eq!(
+            Some(ctx.elo_opp),
+            row["Eo"].as_f64(),
+            "Eo, case {id}, {opts} go {go}"
+        );
+        let child = ctx.child();
+        inexact += close(&side_inputs(&ctx), &row["side"], "side", id);
+        inexact += close(&side_inputs(&child), &row["side_child"], "side_child", id);
+        inexact += close(&ctx.inputs(), &row["extra"], "extra", id);
+        inexact += close(&child.inputs(), &row["extra_child"], "extra_child", id);
     }
-    eprintln!("encoding parity: {} positions", rows.len());
+    eprintln!(
+        "encoding parity: {} positions, {inexact} context values not bit-identical",
+        rows.len()
+    );
 }
 
 // ---- hand-checked cases

@@ -5,13 +5,15 @@
 //! Port of `leela_torch.lc0_history`, `choose_transform`, `lc0_planes`,
 //! `planes_tensor` (lc0's encoder as the reference rewrote it) and of the
 //! context inputs (`model.rating_rbf`, `encode.side_inputs`), computed in f32
-//! with torch's own operations so that the inputs are the reference's to the
-//! bit.
+//! with torch's own operations: the planes and the side inputs are the
+//! reference's to the bit, the rating RBFs within one ulp (`rating_rbf`).
 //!
 //! Kept from the reference although lc0 differs: from a FEN alone the seven
 //! history steps stay at zero (the loop stops at the root, lc0 would repeat
 //! the root); the en passant flag only needs a pawn of the side to move
-//! attacking the passed square (pins ignored).
+//! attacking the passed square (pins ignored); the vocabulary transposes
+//! squares on the a1-h8 diagonal (`vocab::transform_square`) while the planes
+//! are transposed on a8-h1 (`transpose_bits`, lc0's).
 
 use crate::board::{square_file, Bitboard, Color, Game, Move, PieceType, Position};
 
@@ -442,8 +444,10 @@ fn rbf_centre(k: usize) -> f32 {
 }
 
 /// `model.rating_rbf`: `exp(-((E - c) / 250)^2)` for the 12 centres, in f32.
-/// torch takes the exponential from MKL (high accuracy mode); the f64
-/// exponential rounded to f32 is the correctly rounded value it gives.
+/// torch takes this exponential from MKL (`vmsExp`, high accuracy), closed
+/// source: the f64 exponential rounded to f32 stands for it and differs by
+/// one ulp on a few percent of the values (docs/CONTRACT.md tolerance 1e-6);
+/// SLEEF's `expf`, measured too, differs more often.
 pub fn rating_rbf(elo: f64) -> [f32; 12] {
     let e = elo as f32;
     std::array::from_fn(|k| {
