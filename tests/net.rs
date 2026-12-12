@@ -371,14 +371,14 @@ fn parity(sample: Option<usize>) {
     let chosen: Vec<&Position> = all
         .iter()
         .enumerate()
-        .filter(|(k, _)| *k < committed || (k - committed) % stride == 0)
+        .filter(|(k, _)| *k < committed || (k - committed).is_multiple_of(stride))
         .map(|(_, p)| p)
         .collect();
     let started = Instant::now();
     let mut gaps = Gaps::default();
     for (k, pos) in chosen.iter().enumerate() {
         check_position(net, pos, &mut gaps);
-        if (k + 1) % 50 == 0 {
+        if (k + 1).is_multiple_of(50) {
             eprintln!(
                 "parity: {}/{} positions, {:.0} s",
                 k + 1,
