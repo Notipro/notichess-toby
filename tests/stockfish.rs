@@ -470,7 +470,7 @@ fn pass1_keeps_twelve_half_moves_of_the_line() {
 
 #[test]
 fn pass2_takes_the_last_line_of_each_rank_without_filters() {
-    let lines = vec![
+    let lines = [
         info(5, 1, "cp 10", 100, "e2e4 e7e5"),
         info(5, 2, "cp -5", 110, "d2d4 d7d5"),
         info(9, 1, "cp 40 lowerbound", 900, "e2e4 e7e5"), // bound: still taken
@@ -486,7 +486,7 @@ fn pass2_takes_the_last_line_of_each_rank_without_filters() {
 #[test]
 fn pass2_merges_keys_per_rank_like_python_chess() {
     // A later line without pv updates the score only: the earlier pv stays.
-    let lines = vec![
+    let lines = [
         info(5, 1, "cp 10", 100, "e2e4 e7e5"),
         "info depth 6 multipv 1 score cp 55 nodes 200".to_string(),
         info(5, 2, "mate 2", 110, "d2d4"),
