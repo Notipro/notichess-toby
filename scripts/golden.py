@@ -52,7 +52,7 @@ ENGINE_ENV = {"TOBY_SF_CACHE_SIZE": "0", "TOBY2_SPEC3_MIN_CORES": "0", "PYTHONHA
 SETS = ("math", "rating", "limits", "e2e", "net")
 DISPLAY_FILES = {d: f"uci_{d.lower()}" for d in POS.DISPLAYS}
 CASE_FILES = ("cases", "board", "encoding", "vocab", "net", "stockfish", "dump") + tuple(DISPLAY_FILES.values())
-CI_BUDGET = {"limits": 1_600_000, "e2e": 1_100_000, "net": 450_000, "level": 100_000}
+
 CI_TOTAL_MAX = 5_000_000
 UNSTABLE = ("the time ran out before the full answer", "stopped before the full answer", "Toby 2 failed", "Toby ERROR",
             "Toby 2 unavailable", "per-move W/D/L unavailable", "deepening stopped")
@@ -727,7 +727,8 @@ class SFLog:
                 b = self.open.pop(pid)
                 seq = self.seq.get(pid, 0)
                 self.seq[pid] = seq + 1
-                done.append({"engine": self.name(pid, b["role"]), "process": self.process, "seq": seq, "pass": b["begin"],
+                name = self.name(pid, b["role"])
+                done.append({"engine": f"{self.process}/{name}", "role": name, "process": self.process, "seq": seq, "pass": b["begin"],
                              "fen": b["fen"], "nodes": b["nodes"], "legal": b["legal"], "searchmoves": b["searchmoves"],
                              "sent": buf["sent"], "received": norm_sf(buf["received"]), "values": r["values"]})
                 self.lines[pid] = {"sent": [], "received": []}
@@ -1106,57 +1107,35 @@ def rating_fixtures(ref):
 
 # ------------------------------------------------------------------------------------------------ committed subset
 def ci_subset(prog, out, ci_dir):
-    """tests/fixtures: whole cases of each set (every file of an id), greedily in set order within a byte budget."""
+    """tests/fixtures: everything this run wrote (math.json, rating.json, every file of each set), for a run sized for it
+    (--limit per set, --jobs 1): every Stockfish process then has all its searches, in order, as tests/stockfish.rs
+    replays them. Warns above CI_TOTAL_MAX (the run is still kept)."""
     if ci_dir.exists():
         shutil.rmtree(ci_dir)
     ci_dir.mkdir(parents=True)
-    total = 0
     for name in ("math.json", "rating.json"):
         if (out / name).exists():
             shutil.copy(out / name, ci_dir / name)
-            total += (ci_dir / name).stat().st_size
     for setname in ("limits", "e2e", "net"):
         d = out / setname
-        if not (d / "cases.jsonl").exists():
-            continue
-        lines = {}
-        for f in sorted(d.glob("*.jsonl")):
-            if f.stem in ("level", "failures"):
-                continue
-            for line in open(f):
-                lines.setdefault(json.loads(line)["id"], []).append((f.stem, line))
-        order = [json.loads(line)["id"] for line in open(d / "cases.jsonl")]
-        if "limits-protocol-handshake" in lines:
-            order.insert(0, "limits-protocol-handshake")
-        if "startup" in lines:   # the Stockfish searches made at the engines' start
-            order.insert(0, "startup")
-        budget, keep = CI_BUDGET[setname], []
-        for cid in order:
-            size = sum(len(x) for _, x in lines.get(cid, []))
-            if size <= budget and size <= CI_BUDGET[setname] // 4:
-                keep.append(cid)
-                budget -= size
-        sd = ci_dir / setname
-        sd.mkdir()
-        files = {}
-        for cid in keep:
-            for stem, line in lines[cid]:
-                files.setdefault(stem, []).append(line)
-        for stem, ls in files.items():
-            (sd / f"{stem}.jsonl").write_text("".join(ls))
-        if (d / "level.jsonl").exists():
-            budget, ls = CI_BUDGET["level"], []
-            for line in open(d / "level.jsonl"):
-                if len(line) <= budget:
-                    ls.append(line)
-                    budget -= len(line)
-            (sd / "level.jsonl").write_text("".join(ls))
-        size = sum(f.stat().st_size for f in sd.iterdir())
-        total += size
-        prog.say(f"ci subset {setname}: {len(keep)} cases, {size / 1e6:.2f} MB")
+        if (d / "cases.jsonl").exists():
+            (ci_dir / setname).mkdir()
+            for f in d.glob("*.jsonl"):
+                if f.stem != "failures":
+                    shutil.copy(f, ci_dir / setname / f.name)
+            prog.say(f"ci subset {setname}: {sum(1 for _ in open(d / 'cases.jsonl'))} cases")
+    total = sum(f.stat().st_size for f in ci_dir.rglob("*") if f.is_file())
     prog.say(f"ci subset total {total / 1e6:.2f} MB in {ci_dir}")
     if total >= CI_TOTAL_MAX:
-        raise SystemExit(f"committed subset {total} bytes, limit {CI_TOTAL_MAX}")
+        prog.say(f"WARNING: committed subset {total} bytes, over {CI_TOTAL_MAX}: lower --limit")   # the run is kept
+
+
+def set_limit(spec, setname):
+    """--limit: one number for every set, or set=number pairs (a set not named: no limit)."""
+    if "=" not in spec:
+        return int(spec)
+    pairs = dict(p.split("=", 1) for p in spec.split(",") if p)
+    return int(pairs.get(setname, 0))
 
 
 # ------------------------------------------------------------------------------------------------ main
@@ -1168,7 +1147,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", default=os.environ.get("TOBY_FIXTURES", "fixtures"))
     ap.add_argument("--set", default="all", help=f"comma list of {', '.join(SETS)}, 'all' or 'none'")
-    ap.add_argument("--limit", type=int, default=0, help="first N cases and first N level commands of each set (0: all)")
+    ap.add_argument("--limit", default="0", help="first N cases and first N level commands of each set, or per set: 'limits=24,e2e=10,net=8' (0: all)")
     ap.add_argument("--jobs", type=int, default=2, help="engines in parallel (each: 2 torch threads, 2 Stockfish)")
     ap.add_argument("--threads", type=int, default=0, help="torch threads of this process (0: the usable cores)")
     ap.add_argument("--case-timeout", type=float, default=900.0, help="seconds, per wait for the engine")
@@ -1216,8 +1195,9 @@ def main():
             write_json(out / "rating.json", rating_fixtures(ref))
         else:
             cases, levels = data[s]["cases"], data[s]["level"]
-            if a.limit:
-                cases, levels = cases[:a.limit], levels[:a.limit]
+            n = set_limit(a.limit, s)
+            if n:
+                cases, levels = cases[:n], levels[:n]
             swork = work / s
             if s != "net":
                 ts = time.time()

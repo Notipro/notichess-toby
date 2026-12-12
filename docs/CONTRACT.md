@@ -141,7 +141,7 @@ files, one object per case, joined on `id`:
 | `encoding.jsonl` | `id`, `input_format`, `transform`, `planes_b64` (f32 little endian, `[112,8,8]` flattened as the reference tensor), `extra` (36 numbers for the root), `extra_child` (36 numbers as the children get them: ratings and clocks swapped) |
 | `vocab.jsonl` | `id`, `moves`: list of `{uci, idx, sqf, sqt}` in legal order, after `castle_fix` |
 | `net.jsonl` | `id`, `masked` and `valued`: `{fr_b64, summ, logits, wdl}` (inputs given to the heads and their outputs), `child_wdl` (value head on the children, masked) |
-| `stockfish.jsonl` | `id`, `engine` (which Stockfish process of the reference run: `main`, `spec`, `spec3`, ...), `seq` (order of the search on that engine, from 0 at its launch), `pass` (1 or 2), `sent` (commands exactly as written to Stockfish since the previous search on that engine; the launch lines are in the record with `seq` 0), `received` (raw lines), `nodes`, `legal` (number of legal moves), `searchmoves`, `values` (**list** of `[uci, cp]` pairs in the order the reference holds them, that is Stockfish's MultiPV order: ties are broken by this order; side to move, mate = ±10000) |
+| `stockfish.jsonl` | `id`, `engine` (which Stockfish process of the reference run: `<process>/<role>`, role `main`, `spec`, `spec3`, ...), `seq` (order of the search on that engine, from 0 at its launch), `pass` (1 or 2), `sent` (commands exactly as written to Stockfish since the previous search on that engine; the launch lines are in the record with `seq` 0), `received` (raw lines), `nodes`, `legal` (number of legal moves), `searchmoves`, `values` (**list** of `[uci, cp]` pairs in the order the reference holds them, that is Stockfish's MultiPV order: ties are broken by this order; side to move, mate = ±10000) |
 | `dump.jsonl` | the reference `TOBY2_DUMP` lines, with `id` added |
 | `uci_<display>.jsonl` | `id`, `sent`, `received`, for display `standard`, `full`, `chessbase`, `nibbler` |
 | `level.jsonl` | `id`, the `toby level` command sent, `received` |
@@ -168,9 +168,13 @@ What `scripts/golden.py` adds to these objects (never removes):
   for the child's side to move: in `e2e` and `limits` the engine's own
   (`evals2` of the dump, its batches, terminal moves left out), in `net` the
   two most probable masked moves through `Toby2Net.child_wdl`.
-- `stockfish`: `process` (the reference engine process; `engine` and `seq` are
-  counted per process), `fen`, `used` (false for a speculative search whose
-  moves were not the final candidates). The `values` are what `StockfishCalc`
+- `stockfish`: `engine` names one Stockfish process across the whole set,
+  `<process>/<role>` (several reference engines run in parallel, each with its
+  own `main`, `spec`, `level`, `review-<k>`); `role` and `process` (the
+  reference engine process) are also given apart; `fen`, `used` (false for a
+  speculative search whose moves were not the final candidates). Every search
+  of every Stockfish process is in the set, so each `engine` replays from its
+  `seq` 0 in order. The `values` are what `StockfishCalc`
   returned; the harness checks that they give back the dump's values. Records
   with `id` `startup` belong to no case: the search each engine makes at its
   start (`toby_uci.preload_lc0`: Stockfish warmed up on the start position,
@@ -192,6 +196,9 @@ engine process: which process ran a search, its `seq`, and the `setoption`,
 `ucinewgame` and `isready` lines python-chess sends only when its state
 changes. A port's commands compare within the same sequence of searches on
 one process; everything else is the same for any number of parallel engines.
+The committed subset is not cut out of the full set: it is a whole run of its
+own (`golden.py --set math,rating,limits,e2e,net --limit limits=20,e2e=9,net=8
+--jobs 1 --ci-subset`), so its Stockfish sequences are complete too.
 
 Plus `math.json` (grids of inputs and outputs for every formula of
 `src/math.rs`) and `rating.json` (conversions per source and rating,
