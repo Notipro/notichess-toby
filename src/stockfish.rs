@@ -106,6 +106,8 @@ pub enum StockfishError {
     EngineExited,
     /// The engine did not answer in time or said something unexpected.
     Protocol(String),
+    /// A line break in a FEN or a move: it would inject a second command.
+    InvalidInput(String),
     /// A thread panicked while it owned the engine: its state is unknown.
     Poisoned,
 }
@@ -123,6 +125,7 @@ impl fmt::Display for StockfishError {
             Self::Io(e) => write!(f, "engine I/O error: {e}"),
             Self::EngineExited => write!(f, "engine process ended"),
             Self::Protocol(m) => write!(f, "engine protocol error: {m}"),
+            Self::InvalidInput(m) => write!(f, "invalid input: {m}"),
             Self::Poisoned => write!(f, "engine state lost after a panic"),
         }
     }
@@ -440,6 +443,8 @@ impl Protocol {
         multipv: usize,
         fresh_game: bool,
     ) -> Result<SearchPlan, StockfishError> {
+        check_line(fen)?;
+        check_line(&go)?;
         let mut pre = Vec::new();
         self.set_option(&mut pre, "Clear Hash", OptValue::Button)?;
         if self.has_option("Ponder") {
@@ -467,6 +472,16 @@ impl Protocol {
             post: vec![position_command(fen), go],
         })
     }
+}
+
+/// A command is one line: a line break in an argument would send a second command.
+fn check_line(text: &str) -> Result<(), StockfishError> {
+    if text.contains(['\r', '\n']) {
+        return Err(StockfishError::InvalidInput(
+            "line break in a command".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -617,42 +632,29 @@ pub struct Detail {
     pub pv: BTreeMap<String, String>,
 }
 
-/// Values of pass 1: move (UCI) to centipawns for the side to move.
+/// Move (UCI) to centipawns for the side to move, in the order the reference
+/// dictionary holds them: Stockfish's MultiPV order. Ties are broken by this
+/// order (`max(base, key=base.get)`, stable `sorted`), so it must be kept.
+pub type Values = Vec<(String, i32)>;
+
+/// Values of pass 1.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pass1Result {
-    pub values: BTreeMap<String, i32>,
+    pub values: Values,
     pub detail: Detail,
-    /// Moves in the order the reference dictionary holds them (ties of the cache detail).
-    order: Vec<String>,
 }
 
-/// Values keeping the order of first insertion.
-#[derive(Clone, Debug, Default)]
-struct Ordered {
-    items: Vec<(String, i32)>,
-}
-
-impl Ordered {
-    fn insert(&mut self, key: &str, value: i32) {
-        match self.items.iter_mut().find(|e| e.0 == key) {
-            Some(e) => e.1 = value,
-            None => self.items.push((key.to_string(), value)),
-        }
-    }
-    fn len(&self) -> usize {
-        self.items.len()
-    }
-    fn map(&self) -> BTreeMap<String, i32> {
-        self.items.iter().cloned().collect()
-    }
-    fn order(&self) -> Vec<String> {
-        self.items.iter().map(|e| e.0.clone()).collect()
+/// Sets a value, keeping the position of the first insertion (a Python dict).
+fn upsert(values: &mut Values, key: &str, value: i32) {
+    match values.iter_mut().find(|e| e.0 == key) {
+        Some(e) => e.1 = value,
+        None => values.push((key.to_string(), value)),
     }
 }
 
 #[derive(Clone, Debug, Default)]
 struct DepthData {
-    values: Ordered,
+    values: Values,
     nodes: u64,
     mate: BTreeMap<String, Option<i32>>,
     pv: BTreeMap<String, String>,
@@ -664,7 +666,7 @@ pub struct Pass1Parser {
     legal_moves: usize,
     budget: u64,
     per: BTreeMap<u32, DepthData>,
-    last: Ordered,
+    last: Values,
 }
 
 impl Pass1Parser {
@@ -674,37 +676,37 @@ impl Pass1Parser {
             legal_moves,
             budget,
             per: BTreeMap::new(),
-            last: Ordered::default(),
+            last: Values::new(),
         }
     }
 
     /// Reads one raw line (anything but `info` is ignored). Returns the depth and
     /// its values each time an iteration of depth >= 8 has a value for every legal
     /// move (the `on_depth` callback of the reference).
-    pub fn feed(&mut self, line: &str) -> Option<(u32, BTreeMap<String, i32>)> {
+    pub fn feed(&mut self, line: &str) -> Option<(u32, Values)> {
         self.feed_info(info_rest(line)?)
     }
 
     /// Same, for what follows `info`.
-    pub fn feed_info(&mut self, rest: &str) -> Option<(u32, BTreeMap<String, i32>)> {
+    pub fn feed_info(&mut self, rest: &str) -> Option<(u32, Values)> {
         let info = parse_info(rest);
         let (Some(pv), Some(score)) = (info.pv.as_ref(), info.score) else {
             return None;
         };
         let first = pv.first()?;
         let cp = score.value();
-        self.last.insert(first, cp);
+        upsert(&mut self.last, first, cp);
         let depth = info.depth.unwrap_or(0);
         if depth < MIN_CHECKPOINT_DEPTH || info.bound {
             return None;
         }
         let data = self.per.entry(depth).or_default();
-        data.values.insert(first, cp);
+        upsert(&mut data.values, first, cp);
         data.nodes = data.nodes.max(info.nodes.unwrap_or(0));
         data.mate.insert(first.clone(), score.mate_distance());
         let line: Vec<&str> = pv.iter().take(PV_KEPT).map(String::as_str).collect();
         data.pv.insert(first.clone(), line.join(" "));
-        (data.values.len() == self.legal_moves).then(|| (depth, data.values.map()))
+        (data.values.len() == self.legal_moves).then(|| (depth, data.values.clone()))
     }
 
     /// The final choice: the deepest complete iteration within the budget, else
@@ -718,16 +720,16 @@ impl Pass1Parser {
             .filter(|(_, d)| d.values.len() == n)
             .map(|(k, _)| *k)
             .collect();
+        // `full` only holds keys of `per`, so the lookups below cannot miss.
         let within = full
             .iter()
             .copied()
-            .filter(|d| self.per[d].nodes <= self.budget)
+            .filter(|d| self.per.get(d).is_some_and(|x| x.nodes <= self.budget))
             .max();
-        if let Some(d) = within.or_else(|| full.iter().copied().min()) {
-            let data = &self.per[&d];
+        let chosen = within.or_else(|| full.iter().copied().min());
+        if let Some((d, data)) = chosen.and_then(|d| Some((d, self.per.get(&d)?))) {
             return Some(Pass1Result {
-                values: data.values.map(),
-                order: data.values.order(),
+                values: data.values.clone(),
                 detail: Detail {
                     depth: Some(d),
                     nodes: Some(data.nodes),
@@ -740,8 +742,7 @@ impl Pass1Parser {
             let d = self.per.keys().max().copied().unwrap_or(0);
             let data = self.per.get(&d);
             return Some(Pass1Result {
-                values: self.last.map(),
-                order: self.last.order(),
+                values: self.last.clone(),
                 detail: Detail {
                     depth: Some(d),
                     nodes: Some(data.map_or(0, |x| x.nodes)),
@@ -824,13 +825,13 @@ impl Pass2Parser {
         }
     }
 
-    /// Move (first of the `pv`) to centipawns, for the ranks that have both.
-    pub fn finish(self) -> BTreeMap<String, i32> {
-        let mut out = BTreeMap::new();
+    /// Move (first of the `pv`) to centipawns, in rank order, for the ranks that have both.
+    pub fn finish(self) -> Values {
+        let mut out = Values::new();
         for r in self.ranks {
             if let (Some(pv), Some(score)) = (r.pv, r.score) {
                 if let Some(first) = pv.into_iter().next() {
-                    out.insert(first, score.value());
+                    upsert(&mut out, &first, score.value());
                 }
             }
         }
@@ -839,7 +840,7 @@ impl Pass2Parser {
 }
 
 /// Reads a whole pass 2 transcript (raw lines received) without an engine.
-pub fn parse_pass2<'a>(lines: impl IntoIterator<Item = &'a str>) -> BTreeMap<String, i32> {
+pub fn parse_pass2<'a>(lines: impl IntoIterator<Item = &'a str>) -> Values {
     let mut parser = Pass2Parser::new();
     for line in lines {
         parser.feed(line);
@@ -884,7 +885,7 @@ pub fn cache_key(
 
 #[derive(Debug, Clone)]
 struct CacheEntry {
-    values: BTreeMap<String, i32>,
+    values: Values,
     detail: Detail,
     tick: u64,
 }
@@ -908,7 +909,7 @@ pub struct SfCache {
 /// A cached answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CacheHit {
-    pub values: BTreeMap<String, i32>,
+    pub values: Values,
     pub detail: Detail,
 }
 
@@ -923,10 +924,11 @@ impl SfCache {
 
     /// Capacity from `TOBY_SF_CACHE_SIZE`, `CACHE_CAPACITY` when unset or unreadable.
     pub fn from_env() -> Self {
+        // Like the reference: an integer, zero or negative turns the cache off.
         let capacity = std::env::var("TOBY_SF_CACHE_SIZE")
             .ok()
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(CACHE_CAPACITY);
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .map_or(CACHE_CAPACITY, |n| usize::try_from(n).unwrap_or(0));
         Self::new(capacity)
     }
 
@@ -959,7 +961,7 @@ impl SfCache {
     }
 
     /// Stores an answer; the least recently used beyond the capacity are dropped.
-    pub fn put(&self, key: &str, values: BTreeMap<String, i32>, detail: Detail) {
+    pub fn put(&self, key: &str, values: Values, detail: Detail) {
         if self.capacity == 0 {
             return;
         }
@@ -989,13 +991,13 @@ impl SfCache {
 
 /// What the reference keeps of a pass 1 answer: the 8 best moves' lines, 8
 /// half-moves each, and only the mate distances that exist.
-fn compact_detail(result: &Pass1Result) -> Detail {
-    let mut top: Vec<&String> = result.order.iter().collect();
-    top.sort_by_key(|u| Reverse(result.values.get(*u).copied().unwrap_or(0)));
+pub fn compact_detail(result: &Pass1Result) -> Detail {
+    let mut top: Vec<&(String, i32)> = result.values.iter().collect();
+    top.sort_by_key(|(_, v)| Reverse(*v)); // stable: ties keep the MultiPV order
     top.truncate(8);
     let pv = top
         .into_iter()
-        .map(|u| {
+        .map(|(u, _)| {
             let line = result.detail.pv.get(u).unwrap_or(u);
             let kept: Vec<&str> = line.split_whitespace().take(8).collect();
             (u.clone(), kept.join(" "))
@@ -1053,9 +1055,20 @@ struct Io {
 
 impl Io {
     fn send(&mut self, line: &str) -> Result<(), StockfishError> {
-        writeln!(self.stdin, "{line}")?;
-        self.stdin.flush()?;
-        Ok(())
+        let written = writeln!(self.stdin, "{line}").and_then(|()| self.stdin.flush());
+        match written {
+            Ok(()) => Ok(()),
+            // A dead engine is reported as such, not as a broken pipe.
+            Err(e) => {
+                let gone = e.kind() == std::io::ErrorKind::BrokenPipe
+                    || matches!(self.child.try_wait(), Ok(Some(_)));
+                Err(if gone {
+                    StockfishError::EngineExited
+                } else {
+                    StockfishError::Io(e)
+                })
+            }
+        }
     }
 
     fn recv(&self, timeout: Duration) -> Result<Option<String>, StockfishError> {
@@ -1129,18 +1142,14 @@ impl Stockfish {
             return Err(StockfishError::Protocol("no pipes".to_string()));
         };
         let (tx, lines) = mpsc::channel();
-        thread::spawn(move || {
-            for line in BufReader::new(stdout).lines() {
-                match line {
-                    Ok(l) => {
-                        if tx.send(l).is_err() {
-                            break;
-                        }
-                    }
-                    Err(_) => break,
-                }
-            }
-        });
+        let reader = thread::Builder::new()
+            .name("stockfish-reader".to_string())
+            .spawn(move || read_lines(stdout, &tx));
+        if let Err(e) = reader {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(StockfishError::Io(e));
+        }
         let mut io = Io {
             child,
             stdin,
@@ -1179,13 +1188,19 @@ impl Stockfish {
     /// `legal_moves` is the number of legal moves of the position. `on_depth` is
     /// called each time an iteration of depth >= 8 has a value for every move.
     /// Ok(None): cancelled, or the search ended without a value for every move.
+    ///
+    /// `fen` is the text of python-chess `Board.fen()` (en passant square only when a
+    /// capture is legal). `on_depth` is called while this engine is locked: it must not
+    /// search with the same engine. Cancellation: unlike the reference, which only
+    /// looks at its stop flag when a line arrives, a search is also stopped while the
+    /// engine is silent; the result is None in both.
     pub fn pass1(
         &self,
         pos: &Position<'_>,
         legal_moves: usize,
         nodes: u64,
         cancel: &AtomicBool,
-        on_depth: &mut dyn FnMut(u32, &BTreeMap<String, i32>),
+        on_depth: &mut dyn FnMut(u32, &Values),
     ) -> Result<Option<Pass1Result>, StockfishError> {
         let key = cache_key(
             pos.fen,
@@ -1198,7 +1213,6 @@ impl Stockfish {
             return Ok(Some(Pass1Result {
                 values: hit.values,
                 detail: hit.detail,
-                order: Vec::new(),
             }));
         }
         let mut guard = self.inner.lock().map_err(|_| StockfishError::Poisoned)?;
@@ -1223,14 +1237,16 @@ impl Stockfish {
     }
 
     /// Pass 2: a search over the `candidates` only (MultiPV over them, in the given
-    /// order), final values. Ok(None): cancelled.
+    /// order), final values in MultiPV rank order. Ok(None): cancelled (also before the
+    /// search starts; the reference without a cancel event only looks at its stop flag
+    /// before and after, and drops the values at the end: same result, shorter wait).
     pub fn pass2(
         &self,
         pos: &Position<'_>,
         candidates: &[String],
         nodes: u64,
         cancel: &AtomicBool,
-    ) -> Result<Option<BTreeMap<String, i32>>, StockfishError> {
+    ) -> Result<Option<Values>, StockfishError> {
         let key = cache_key(
             pos.fen,
             pos.history,
@@ -1259,6 +1275,27 @@ impl Stockfish {
             cache.put(&key, values.clone(), Detail::default());
         }
         Ok(Some(values))
+    }
+}
+
+/// Sends the engine's lines, one per message; bytes that are not UTF-8 are replaced.
+fn read_lines(stdout: std::process::ChildStdout, tx: &mpsc::Sender<String>) {
+    let mut reader = BufReader::new(stdout);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {
+                let line = String::from_utf8_lossy(&buf);
+                if tx
+                    .send(line.trim_end_matches(['\r', '\n']).to_string())
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }
     }
 }
 

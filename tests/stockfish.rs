@@ -4,6 +4,7 @@
 //! hand-written transcripts for each reading rule, the real Stockfish.
 
 use std::collections::BTreeMap;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -18,7 +19,7 @@ fn strings(v: &[&str]) -> Vec<String> {
     v.iter().map(|s| (*s).to_string()).collect()
 }
 
-fn values(pairs: &[(&str, i32)]) -> BTreeMap<String, i32> {
+fn values(pairs: &[(&str, i32)]) -> Values {
     pairs.iter().map(|(k, v)| ((*k).to_string(), *v)).collect()
 }
 
@@ -70,11 +71,21 @@ fn str_list(v: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn expected_values(v: &Value) -> Option<BTreeMap<String, i32>> {
-    let obj = v.as_object()?;
+fn value_of(values: &Values, key: &str) -> i32 {
+    values.iter().find(|e| e.0 == key).expect("move present").1
+}
+
+/// `[[uci, cp], ...]` in the order recorded; None for null.
+fn expected_values(v: &Value) -> Option<Values> {
     Some(
-        obj.iter()
-            .filter_map(|(k, x)| Some((k.clone(), i32::try_from(x.as_i64()?).ok()?)))
+        v.as_array()?
+            .iter()
+            .map(|p| {
+                (
+                    p[0].as_str().expect("uci").to_string(),
+                    i32::try_from(p[1].as_i64().expect("cp")).expect("cp fits"),
+                )
+            })
             .collect(),
     )
 }
@@ -102,15 +113,6 @@ fn fresh_protocol() -> Protocol {
     ])
 }
 
-/// The recorded `sent` may start with the launch lines (the `Hash` setting).
-fn without_launch(sent: &[String]) -> &[String] {
-    let skip = sent
-        .iter()
-        .take_while(|l| !l.starts_with("setoption name Clear Hash"))
-        .count();
-    &sent[skip.min(sent.len())..]
-}
-
 #[test]
 fn replays_reference_transcripts() {
     let files = fixture_files();
@@ -125,35 +127,50 @@ fn replays_reference_transcripts() {
     let mut checked = 0;
     for file in files {
         let text = std::fs::read_to_string(&file).expect("readable fixture");
+        // One Protocol per reference engine, its searches in `seq` order.
+        let mut engines: BTreeMap<String, Vec<Value>> = BTreeMap::new();
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
             let rec: Value = serde_json::from_str(line).expect("valid JSON line");
-            let id = rec["id"].to_string();
-            let pass = rec["pass"].as_i64().expect("pass");
-            let sent = str_list(&rec["sent"]);
-            let received = str_list(&rec["received"]);
-            let nodes = rec["nodes"].as_u64().expect("nodes");
-            let fen = fen_of(&sent);
-            let want = expected_values(&rec["values"]);
-            let recorded = without_launch(&sent);
+            engines
+                .entry(rec["engine"].as_str().unwrap_or("main").to_string())
+                .or_default()
+                .push(rec);
+        }
+        for (engine, mut recs) in engines {
+            recs.sort_by_key(|r| r["seq"].as_u64().unwrap_or(0));
             let mut proto = fresh_protocol();
-            if pass == 1 {
-                let n = sent
-                    .iter()
-                    .find_map(|l| l.strip_prefix("setoption name MultiPV value "))
-                    .map_or(1, |v| v.parse().expect("MultiPV"));
-                let plan = proto.plan_pass1(&fen, nodes, n).expect("plan");
-                assert_eq!(plan.lines(), recorded, "pass 1 commands of {id}");
-                let got =
-                    parse_pass1(received.iter().map(String::as_str), n, nodes).map(|r| r.values);
-                assert_eq!(got, want, "pass 1 values of {id}");
-            } else {
-                let moves = str_list(&rec["searchmoves"]);
-                let plan = proto.plan_pass2(&fen, nodes, &moves).expect("plan");
-                assert_eq!(plan.lines(), recorded, "pass 2 commands of {id}");
-                let got = parse_pass2(received.iter().map(String::as_str));
-                assert_eq!(Some(got), want, "pass 2 values of {id}");
+            for rec in recs {
+                let id = format!("{} {engine} #{}", rec["id"], rec["seq"]);
+                let sent = str_list(&rec["sent"]);
+                let received = str_list(&rec["received"]);
+                let nodes = rec["nodes"].as_u64().expect("nodes");
+                let n = usize::try_from(rec["legal"].as_u64().expect("legal")).unwrap();
+                let fen = fen_of(&sent);
+                let want = expected_values(&rec["values"]);
+                let mut expect = Vec::new();
+                if rec["seq"].as_u64() == Some(0) {
+                    let threads = sent
+                        .iter()
+                        .find_map(|l| l.strip_prefix("setoption name Threads value "))
+                        .map_or(1, |v| v.parse().expect("Threads"));
+                    expect.extend(proto.launch_lines(threads).expect("launch"));
+                }
+                let recorded: Vec<String> = sent.iter().filter(|l| *l != "uci").cloned().collect();
+                if rec["pass"].as_i64() == Some(1) {
+                    expect.extend(proto.plan_pass1(&fen, nodes, n).expect("plan").lines());
+                    assert_eq!(expect, recorded, "pass 1 commands of {id}");
+                    let got = parse_pass1(received.iter().map(String::as_str), n, nodes)
+                        .map(|r| r.values);
+                    assert_eq!(got, want, "pass 1 values of {id}");
+                } else {
+                    let moves = str_list(&rec["searchmoves"]);
+                    expect.extend(proto.plan_pass2(&fen, nodes, &moves).expect("plan").lines());
+                    assert_eq!(expect, recorded, "pass 2 commands of {id}");
+                    let got = parse_pass2(received.iter().map(String::as_str));
+                    assert_eq!(Some(got), want, "pass 2 values of {id}");
+                }
+                checked += 1;
             }
-            checked += 1;
         }
     }
     eprintln!("replayed {checked} transcripts");
@@ -363,7 +380,8 @@ fn pass1_bounds_do_not_count_from_depth_8() {
     ];
     let r = run1(&lines, 2).unwrap();
     assert_eq!(
-        r.values["e2e4"], 10,
+        value_of(&r.values, "e2e4"),
+        10,
         "a bound at depth 9 does not replace the exact value"
     );
 }
@@ -670,7 +688,7 @@ fn real_stockfish_finds_a_mate_and_cancels() {
         .pass2(&pos, &strings(&["a1a8", "g1f1"]), 20_000, &never)
         .unwrap()
         .expect("values");
-    assert_eq!(v["a1a8"], 10_000);
+    assert_eq!(value_of(&v, "a1a8"), 10_000);
     let stop = AtomicBool::new(true);
     assert!(sf
         .pass1(&pos, 20, 150_000, &stop, &mut |_, _| {})
@@ -681,4 +699,309 @@ fn real_stockfish_finds_a_mate_and_cancels() {
         .pass2(&pos, &strings(&["a1a8", "g1f1"]), 20_000, &never)
         .unwrap()
         .is_some());
+}
+
+// ---------------------------------------------------------------------------
+// Order, compact detail, planner, input checks
+// ---------------------------------------------------------------------------
+
+#[test]
+fn pass1_keeps_the_multipv_order_not_the_alphabetical_one() {
+    let lines = [
+        info(8, 1, "cp -5", 100, "d2d4 d7d5"),
+        info(8, 2, "cp 10", 110, "a2a3 a7a6"),
+    ];
+    let r = run1(&lines, 2).unwrap();
+    assert_eq!(r.values, values(&[("d2d4", -5), ("a2a3", 10)]));
+    let mut parser = Pass1Parser::new(2, BUDGET);
+    parser.feed(&lines[0]);
+    let (_, at_depth) = parser.feed(&lines[1]).unwrap();
+    assert_eq!(at_depth, r.values, "on_depth gets the same order");
+    // Pass 2: rank order.
+    let two = [info(5, 1, "cp 1", 1, "d2d4"), info(5, 2, "cp 2", 1, "a2a3")];
+    assert_eq!(
+        parse_pass2(two.iter().map(String::as_str)),
+        values(&[("d2d4", 1), ("a2a3", 2)])
+    );
+}
+
+#[test]
+fn cache_returns_the_same_order() {
+    let cache = SfCache::new(4);
+    let v = values(&[("d2d4", 1), ("a2a3", 1), ("c2c3", 1)]);
+    cache.put("k", v.clone(), Detail::default());
+    assert_eq!(cache.get("k").unwrap().values, v);
+}
+
+fn ten_moves() -> Vec<String> {
+    let spec = [
+        ("a2a3", "cp 5"),
+        ("a2a4", "cp 5"),
+        ("b2b3", "mate 3"),
+        ("b2b4", "cp -1"),
+        ("c2c3", "cp 7"),
+        ("c2c4", "cp -9"),
+        ("d2d3", "cp 0"),
+        ("d2d4", "cp 3"),
+        ("e2e3", "cp -20"),
+        ("e2e4", "cp -30"),
+    ];
+    spec.iter()
+        .enumerate()
+        .map(|(i, (m, score))| {
+            let pv = format!("{m} a7a6 a3a4 a6a5 b2b3 b7b6 c2c3 c7c6 d2d3 d7d6");
+            info(8, u32::try_from(i + 1).unwrap(), score, 100, &pv)
+        })
+        .collect()
+}
+
+#[test]
+fn compact_detail_keeps_what_the_reference_cache_keeps() {
+    let r = run1(&ten_moves(), 10).unwrap();
+    let c = compact_detail(&r);
+    // 8 best by a stable sort: ties (a2a3, a2a4) keep the MultiPV order.
+    let kept: Vec<&str> = c.pv.keys().map(String::as_str).collect();
+    let mut want = vec![
+        "b2b3", "c2c3", "a2a3", "a2a4", "d2d4", "d2d3", "b2b4", "c2c4",
+    ];
+    want.sort_unstable();
+    assert_eq!(kept, want);
+    assert_eq!(
+        c.pv["a2a3"], "a2a3 a7a6 a3a4 a6a5 b2b3 b7b6 c2c3 c7c6",
+        "8 half-moves"
+    );
+    assert_eq!(c.mate.len(), 1, "only the mates that exist");
+    assert_eq!(c.mate["b2b3"], Some(3));
+    assert_eq!((c.depth, c.nodes), (Some(8), Some(100)));
+    // The 8th place goes to the earlier of equal values.
+    let tie: Values = (0..9).map(|i| (format!("a2a{}", i % 8 + 1), 1)).collect();
+    let r = Pass1Result {
+        values: tie,
+        detail: Detail::default(),
+    };
+    let c = compact_detail(&r);
+    assert_eq!(c.pv.len(), 8);
+    assert_eq!(c.pv["a2a1"], "a2a1", "default pv is the move itself");
+}
+
+#[test]
+fn planner_pass2_twice_sends_the_new_game_again_but_not_an_unchanged_multipv() {
+    let mut p = fresh_protocol();
+    let cands = strings(&["e2e4", "d2d4"]);
+    let a = p.plan_pass2(START_FEN, 250_000, &cands).unwrap();
+    assert!(a
+        .pre
+        .contains(&"setoption name MultiPV value 2".to_string()));
+    let b = p.plan_pass2(KIWIPETE, 250_000, &cands).unwrap();
+    assert_eq!(
+        b.lines(),
+        strings(&[
+            "setoption name Clear Hash",
+            "ucinewgame",
+            "isready",
+            &format!("position fen {KIWIPETE}"),
+            "go nodes 250000 searchmoves e2e4 d2d4",
+        ])
+    );
+}
+
+#[test]
+fn line_breaks_are_refused() {
+    let mut p = fresh_protocol();
+    assert!(matches!(
+        p.plan_pass1("8/8/8/8/8/8/8/8 w - - 0 1\nquit", 1, 1),
+        Err(StockfishError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        p.plan_pass2(START_FEN, 1, &strings(&["e2e4\rquit"])),
+        Err(StockfishError::InvalidInput(_))
+    ));
+}
+
+// ---------------------------------------------------------------------------
+// A fake UCI engine (shell script): the exact lines written to a process
+// ---------------------------------------------------------------------------
+
+#[cfg(unix)]
+mod fake_engine {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    pub struct Fake {
+        pub script: PathBuf,
+        pub log: PathBuf,
+    }
+
+    /// `go_body` and `stop_body` are shell commands run on `go` and `stop`.
+    pub fn make(name: &str, go_body: &str, stop_body: &str) -> Fake {
+        let dir = std::env::temp_dir().join(format!("toby-fake-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("log.txt");
+        let script = dir.join("engine.sh");
+        let _ = std::fs::remove_file(&log);
+        let text = format!(
+            r##"#!/bin/sh
+LOG='{log}'
+while IFS= read -r line; do
+  echo "$line" >> "$LOG"
+  case "$line" in
+    uci) echo "id name Stockfish 19"; echo "option name Threads type spin default 1 min 1 max 1024"; echo "option name Hash type spin default 16 min 1 max 33554432"; echo "option name Clear Hash type button"; echo "option name MultiPV type spin default 1 min 1 max 256"; echo uciok;;
+    isready) sleep 0.2; echo "# readyok" >> "$LOG"; echo readyok;;
+    go*) {go_body} ;;
+    stop) {stop_body} ;;
+  esac
+done
+"##,
+            log = log.display()
+        );
+        let mut f = std::fs::File::create(&script).unwrap();
+        f.write_all(text.as_bytes()).unwrap();
+        f.sync_all().unwrap();
+        drop(f);
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Fake { script, log }
+    }
+
+    pub fn launch(f: &Fake, opts: &LaunchOptions) -> Stockfish {
+        // A script just written can be "text file busy" while another test forks.
+        for _ in 0..20 {
+            match Stockfish::launch(&f.script, opts) {
+                Ok(sf) => return sf,
+                Err(StockfishError::Spawn { .. }) => {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                Err(e) => panic!("launch: {e}"),
+            }
+        }
+        panic!("cannot start the fake engine");
+    }
+
+    pub fn log(f: &Fake) -> Vec<String> {
+        std::fs::read_to_string(&f.log)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn fake_engine_receives_the_exact_lines_and_cache_hits_do_not_touch_it() {
+    use fake_engine::*;
+    // Noise first (info string with invalid UTF-8, garbage), then two exact lines.
+    let go = r#"printf 'info string caf\377 x\n'; echo garbage; echo "info depth 8 multipv 1 score cp -5 nodes 100 pv d2d4 d7d5"; echo "info depth 8 multipv 2 score cp 10 nodes 110 pv a2a3 a7a6"; echo "bestmove d2d4""#;
+    let fake = make("normal", go, ":");
+    let cache = Arc::new(SfCache::new(10));
+    let sf = launch(
+        &fake,
+        &LaunchOptions {
+            threads: 1,
+            cache: Some(cache),
+        },
+    );
+    assert_eq!(sf.name(), "Stockfish 19");
+    let never = AtomicBool::new(false);
+    let pos = Position {
+        fen: START_FEN,
+        history: &[],
+    };
+    let r = sf
+        .pass1(&pos, 2, 1000, &never, &mut |_, _| {})
+        .unwrap()
+        .unwrap();
+    assert_eq!(r.values, values(&[("d2d4", -5), ("a2a3", 10)]));
+    let expected = strings(&[
+        "uci",
+        "setoption name Hash value 64",
+        "setoption name Clear Hash",
+        "setoption name MultiPV value 2",
+        "ucinewgame",
+        "isready",
+        "# readyok", // the engine answered before `position` was written
+        "position startpos",
+        "go nodes 1000",
+    ]);
+    assert_eq!(log(&fake), expected);
+    let again = sf
+        .pass1(&pos, 2, 1000, &never, &mut |_, _| {})
+        .unwrap()
+        .unwrap();
+    assert_eq!(again.values, r.values, "same order from the cache");
+    assert_eq!(again.detail, compact_detail(&r));
+    assert_eq!(log(&fake), expected, "nothing written on a cache hit");
+}
+
+#[cfg(unix)]
+#[test]
+fn fake_engine_is_stopped_on_cancel_and_ignores_lines_until_bestmove() {
+    use fake_engine::*;
+    let go = r#"echo "info depth 8 multipv 1 score cp 1 nodes 1 pv e2e4""#;
+    let fake = make("cancel", go, r#"echo "bestmove e2e4""#);
+    let sf = launch(&fake, &LaunchOptions::default());
+    let stop = AtomicBool::new(true);
+    let pos = Position {
+        fen: START_FEN,
+        history: &[],
+    };
+    assert!(sf
+        .pass1(&pos, 1, 1000, &stop, &mut |_, _| {})
+        .unwrap()
+        .is_none());
+    let lines = log(&fake);
+    assert_eq!(&lines[lines.len() - 2..], ["go nodes 1000", "stop"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn fake_engine_death_gives_engine_exited_now_and_later() {
+    use fake_engine::*;
+    let fake = make("die", "exit 0", ":");
+    let sf = launch(&fake, &LaunchOptions::default());
+    let never = AtomicBool::new(false);
+    let pos = Position {
+        fen: START_FEN,
+        history: &[],
+    };
+    let first = sf.pass1(&pos, 2, 1000, &never, &mut |_, _| {});
+    assert!(
+        matches!(first, Err(StockfishError::EngineExited)),
+        "{first:?}"
+    );
+    let later = sf.pass2(&pos, &strings(&["e2e4", "d2d4"]), 1000, &never);
+    assert!(
+        matches!(later, Err(StockfishError::EngineExited)),
+        "{later:?}"
+    );
+}
+
+#[test]
+fn real_stockfish_does_not_depend_on_what_it_searched_before() {
+    let Some(path) = stockfish_path() else {
+        return;
+    };
+    let never = AtomicBool::new(false);
+    let kiwi = Position {
+        fen: KIWIPETE,
+        history: &[],
+    };
+    let used = Stockfish::launch(&path, &LaunchOptions::default()).expect("launch");
+    let start = Position {
+        fen: START_FEN,
+        history: &[],
+    };
+    used.pass1(&start, 20, 20_000, &never, &mut |_, _| {})
+        .unwrap();
+    used.pass2(&kiwi, &strings(&["e2a6", "d5e6"]), 20_000, &never)
+        .unwrap();
+    let a = used
+        .pass1(&kiwi, 48, 20_000, &never, &mut |_, _| {})
+        .unwrap()
+        .unwrap();
+    let fresh = Stockfish::launch(&path, &LaunchOptions::default()).expect("launch");
+    let b = fresh
+        .pass1(&kiwi, 48, 20_000, &never, &mut |_, _| {})
+        .unwrap()
+        .unwrap();
+    assert_eq!(a.values, b.values);
 }
