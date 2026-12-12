@@ -1,0 +1,47 @@
+name: CI
+
+# Private repository: every push runs the lint and the Linux tests; the full
+# matrix (macOS, Windows) runs on demand and before a release, to spare the
+# macOS minutes.
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      full:
+        description: "Run the macOS and Windows tests too"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  # Permanent release that holds the converted network (docs/CONTRACT.md).
+  MODEL_RELEASE: model-toby2-b
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # rust-toolchain.toml pins the toolchain; rustup installs it on first use.
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - name: THIRD-PARTY-NOTICES is up to date
+        run: |
+          python3 scripts/third_party_notices.py > THIRD-PARTY-NOTICES
+          git diff --exit-code THIRD-PARTY-NOTICES
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.full && '["ubuntu-22.04","windows-latest","macos-15","macos-15-intel"]' || '["ubuntu-22.04"]') }}
+    runs-on: ${{ matrix.runner }}
+    # macOS Intel is built and tested but does not block (not a critical target).
+    continue-on-error: ${{ matrix.runner == 'macos-15-intel' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The committed fixtures (tests/fixtures) always run; the model tests
+      # run once the model release exists (lot 8 makes them mandatory).
+      - run: cargo test --locked --release

@@ -1,0 +1,135 @@
+# Contract between the parts of the port
+
+The port must give the same results as the Python engine of Toby 2 at commit
+`56ccef2b36face1c4db493be337b8ed36c546fef` of https://github.com/Yosha87/Toby
+("the reference"), product Standard. This file fixes what the parts of the
+port exchange, so they can be written in parallel. A change here is agreed
+first, then made everywhere in the same commit.
+
+## Reference environment
+
+Built by `pnpm toby:distant --image` (NotiChess repository) on the team
+server. Inside the container:
+
+| Variable | Value |
+|---|---|
+| `TOBY_SRC` | `/opt/toby`, the reference source |
+| `TOBY_WEIGHTS` | `/opt/toby/nets/toby2_b.pt`, sha256 `3219cfc6f01bcd218441f67466475f27b05174fd462c40c8a4053d9753a1b281` (from Toby-linux-light 2.0) |
+| `STOCKFISH` | official Stockfish 19 for Linux (same file as NotiChess's engine catalogue) |
+| `TOBY_MODELS` | converted models (`/models`) |
+| `TOBY_FIXTURES` | reference fixtures (`/fixtures`) |
+| `OUT` | output directory of a run (`/out`) |
+
+Python: torch 2.4.1, numpy 1.26.4, chess 1.11.2. The reference always runs on
+the CPU in fp32. Nothing in the port ever loads a pickle (`.pt`).
+
+## Ownership
+
+| File | Lot |
+|---|---|
+| `scripts/export_onnx.py`, `scripts/golden.py`, `scripts/positions.py` | 1b |
+| `src/board.rs`, `src/encoding.rs`, `src/vocab.rs`, `src/rating.rs` | 2 |
+| `src/net.rs` | 3 |
+| `src/stockfish.rs` | 4 |
+| `src/math.rs`, `src/search.rs`, `src/dump.rs` | 5 |
+| `src/uci.rs`, `src/display.rs`, `src/main.rs`, `tests/uci.rs` | 6 |
+| `src/level.rs` | 7 |
+| `README.md`, `scripts/bench.py`, `scripts/compare.py`, release | 8 |
+
+A lot adds its own tests under `tests/` (one file per module, named after it)
+and its own dependencies to `Cargo.toml` (exact versions, published at least
+seven days earlier, `cargo update -w` to keep the other locked versions).
+`src/lib.rs` and this file belong to the orchestrator.
+
+## Model files (`scripts/export_onnx.py` to `src/net.rs`)
+
+Exported from the reference module with `torch.onnx.export`, opset 17, fp32,
+TorchScript exporter (`dynamo=False`). Names of inputs and outputs are fixed:
+
+| File | Inputs | Outputs |
+|---|---|---|
+| `toby2_b.body.onnx` | `planes` f32 `[B,112,8,8]`, `extra` f32 `[B,36]` | `x` f32 `[B,64,E]` |
+| `toby2_b.policy.onnx` | `x` f32 `[1,64,E]`, `idx` i64 `[L]`, `sqf` i64 `[L]`, `sqt` i64 `[L]`, `fr` f32 `[L,31]`, `summ` f32 `[1,6]` | `logits` f32 `[L]`, `wdl` f32 `[1,3]` |
+| `toby2_b.value.onnx` | `x` f32 `[B,64,E]`, `summ` f32 `[B,6]` | `wdl` f32 `[B,3]` |
+
+- `B` and `L` are symbolic. `policy` is everything the reference computes from
+  the body output for one position: policy grid, `vhead`, `vpath`, value head
+  with `wdl_sf`. `value` is the value head alone, for the children.
+- Outputs are exactly what the reference `heads` returns, in its order (the
+  WDL order included); the host does what the reference does around them
+  (`castle_fix` on `idx`, log-softmax over legal moves, ...).
+- Each file has `<file>.sha256`. `toby2_b.meta.json` copies the `meta` of the
+  `.pt` (format, option, vpath, freeze, lc0_input_format, ...) and the
+  architecture numbers (E, heads, encoder count), with the sha256 of the
+  source `.pt`.
+- The export script checks each graph against the PyTorch module on probe
+  inputs, batch 1 and batch 32, and fails above 1e-4 absolute; it prints the
+  measured maximum.
+- The level model (`toby2_level.pt`) is converted the same way; its files and
+  inputs are added here by lot 1b.
+
+## Reference fixtures (`scripts/golden.py` to the tests)
+
+Full sets in `$TOBY_FIXTURES` on the server and in `fixtures/` (ignored by
+git); a small subset with the same format in `tests/fixtures/` (committed,
+under 5 MB), so the CI checks every layer without the server.
+
+Sets: `e2e` (about 2,000 positions from public games), `limits` (about 300
+hand-made edge cases), `net` (about 5,000 positions, network only). Each set
+is a directory of JSON Lines files, one object per case, joined on `id`:
+
+| File | One object |
+|---|---|
+| `cases.jsonl` | `id`, `root_fen`, `moves` (UCI, from the root), `options` (UCI option name to value, exact names), `go` (the `go` arguments) |
+| `board.jsonl` | `id`, `fen` (python-chess `board.fen()`), `legal` (UCI, python-chess order), `san` (same order), `halfmove`, `fullmove`, `check`, `checkmate`, `stalemate`, `repetitions` (what the encoder reads, per history step) |
+| `encoding.jsonl` | `id`, `input_format`, `transform`, `planes_b64` (f32 little endian, `[112,8,8]` flattened as the reference tensor), `extra` (36 numbers for the root), `extra_child` (36 numbers as the children get them: ratings and clocks swapped) |
+| `vocab.jsonl` | `id`, `moves`: list of `{uci, idx, sqf, sqt}` in legal order, after `castle_fix` |
+| `net.jsonl` | `id`, `masked` and `valued`: `{fr_b64, summ, logits, wdl}` (inputs given to the heads and their outputs), `child_wdl` (value head on the children, masked) |
+| `stockfish.jsonl` | `id`, `pass` (1 or 2), `sent` (commands exactly as written to Stockfish), `received` (raw lines), `nodes`, `searchmoves`, `values` (UCI move to cp, side to move, mate = ±10000) |
+| `dump.jsonl` | the reference `TOBY2_DUMP` lines, with `id` added |
+| `uci_<display>.jsonl` | `id`, `sent`, `received`, for display `standard`, `full`, `chessbase`, `nibbler` |
+| `level.jsonl` | `id`, the `toby level` command sent, `received` |
+
+Plus `math.json` (grids of inputs and outputs for every formula of
+`src/math.rs`) and `rating.json` (conversions per source and rating,
+`side_ratings` cases). Numbers are written by Python (`repr`, shortest
+round trip); tests compare numbers, never text.
+
+Volatile output is removed before writing and before comparing, by the same
+rule on both sides: lines starting with `info string toby timing` and
+`info string toby alive`, and the `timings` key of the dump and of the path
+line.
+
+## Tolerances
+
+| Layer | Rule |
+|---|---|
+| board, encoding, vocab, rating, Stockfish parsing and commands | identical |
+| formulas (`math.json`) | 1e-12 absolute, f64 |
+| network on CPU | probabilities 1e-4 absolute and 5e-4 in log above 1e-6; WDL 1e-4 |
+| end to end | same candidates, valued moves and best move on at least 99.5 % of the positions, every difference explained by a tie within the network tolerance |
+| GPU (Metal, CUDA) | probabilities 1e-3 absolute |
+
+The network tolerances are measured once on the full `net` set, then fixed
+here with the measured maxima.
+
+## Tests
+
+- `cargo test --release --locked`, on the server through
+  `pnpm toby:distant --test [--gpu] --depot <worktree> [-- <cargo args>]`
+  (run from the NotiChess repository). Nothing is compiled on the Mac.
+- A test that needs the models or the full fixtures reads `TOBY_MODELS`,
+  `TOBY_FIXTURES`, `STOCKFISH`; without them it is skipped with a message,
+  unless `TOBY_REQUIRE_MODEL=1` (then it fails). The committed subset is
+  always checked.
+- A parity test is seen red first (fixtures present, code missing), then
+  green.
+
+## Conventions
+
+- Code, comments and messages in English (the port may join the reference
+  repository).
+- No `unwrap()` or `expect()` outside tests, except a proven invariant with
+  its reason. Typed errors. Logs on stderr only; stdout is the UCI channel.
+- `cargo fmt`, `cargo clippy --all-targets -- -D warnings`.
+- Every file starts with `// SPDX-License-Identifier: AGPL-3.0-only`.
