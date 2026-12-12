@@ -12,7 +12,7 @@ use notichess_toby::board::Game;
 use notichess_toby::dump;
 use notichess_toby::encoding::Cadence;
 use notichess_toby::math;
-use notichess_toby::net::{Device, Net, NetError};
+use notichess_toby::net::{Device, Net};
 use notichess_toby::rating::RatingSource;
 use notichess_toby::search::{self, Answer, Engines, Go, PositionEval, Searcher, Settings, Y60Raw};
 use notichess_toby::stockfish::Values;
@@ -33,6 +33,8 @@ const LOG_TOL: f64 = 5e-4;
 const LOG_FLOOR: f64 = 1e-6;
 /// End to end: positions with the same candidates, values and best move.
 const SAME_SHARE: f64 = 0.995;
+/// The error of the skeleton of `src/net.rs`.
+const NET_SKELETON: &str = "network not available";
 
 fn id(v: &Value) -> String {
     v["id"].as_str().unwrap_or_default().to_string()
@@ -836,11 +838,13 @@ fn end_to_end() {
     let threads = search::network_threads(0);
     let net = match Net::load(Path::new(&models), Device::Cpu, threads) {
         Ok(n) => Arc::new(n),
-        // The skeleton of src/net.rs: the network code is not written yet.
-        Err(NetError::Unavailable) => {
+        // The skeleton of src/net.rs (before lot 3) has no network code: its
+        // only error says so. Matched by text, so the test compiles with both.
+        Err(e) if e.to_string() == NET_SKELETON => {
             eprintln!("skipped: the network is not available yet (src/net.rs, lot 3)");
             return;
         }
+        Err(e) => panic!("network: {e}"),
     };
     let cases = cases();
     let dumps = by_id("dump.jsonl");
