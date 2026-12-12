@@ -435,8 +435,8 @@ fn parity_with_the_reference() {
                 } else if w.starts_with("info string toby dist") {
                     let (gp, wp) = (pairs(g, 5), pairs(w, 5));
                     assert_eq!(
-                        g.split_whitespace().nth(3),
-                        w.split_whitespace().nth(3),
+                        g.split_whitespace().nth(4),
+                        w.split_whitespace().nth(4),
                         "{id}: dist rating"
                     );
                     assert_eq!(gp.len(), wp.len(), "{id}: dist moves");
@@ -454,11 +454,11 @@ fn parity_with_the_reference() {
                     }
                 } else {
                     assert_eq!(
-                        g.split_whitespace().nth(3),
-                        w.split_whitespace().nth(3),
+                        g.split_whitespace().nth(4),
+                        w.split_whitespace().nth(4),
                         "{id}: move"
                     );
-                    let (gc, wc) = (pairs(g, 4), pairs(w, 4));
+                    let (gc, wc) = (pairs(g, 5), pairs(w, 5));
                     assert_eq!(gc.len(), wc.len(), "{id}: ratings");
                     for ((ge, gv), (we, wv)) in gc.iter().zip(&wc) {
                         assert_eq!(ge, we, "{id}");
