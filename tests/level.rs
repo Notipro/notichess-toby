@@ -18,6 +18,7 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock};
+use tract_onnx::prelude::RunOptions;
 
 /// Curve values: the network's log tolerance (5e-4, CONTRACT.md) for each of
 /// the two summed terms, plus the rounding of `.4f`. GPUs: 1e-3 per term.
@@ -197,7 +198,8 @@ fn output_lines() {
 fn load_errors_name_the_file() {
     let dir = std::env::temp_dir().join("toby-level-test-empty");
     std::fs::create_dir_all(&dir).expect("temp dir");
-    let err = LevelNet::load(&dir, Device::Cpu, 1, 1024).expect_err("no model here");
+    let err =
+        LevelNet::load(&dir, Device::Cpu, &RunOptions::default(), 1024).expect_err("no model here");
     assert!(err.to_string().contains(level::LEVEL_META_FILE), "{err}");
 }
 
@@ -225,10 +227,7 @@ fn service() -> Option<&'static LevelService> {
             let dir = models_dir()?;
             let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
             let net = Net::load(&dir, DEVICE, threads).unwrap_or_else(|e| panic!("{e}"));
-            Some(
-                LevelService::load(Arc::new(net), &dir, DEVICE, threads)
-                    .unwrap_or_else(|e| panic!("{e}")),
-            )
+            Some(LevelService::load(Arc::new(net), &dir, DEVICE).unwrap_or_else(|e| panic!("{e}")))
         })
         .as_ref()
 }
@@ -384,6 +383,12 @@ fn parity_with_the_reference() {
         return;
     };
     let rows = level_rows();
+    if std::env::var_os("TOBY_FIXTURES").is_some() {
+        // The batch whose syntax error prints before the answers: the full set must hold it.
+        let found = rows.iter().any(|r| r["id"] == "limits-level-batch-errors");
+        eprintln!("limits-level-batch-errors in the full set: {found}");
+        assert!(found, "limits-level-batch-errors missing from the full set");
+    }
     let (mut curves, mut worst_curve, mut worst_prob) = (0usize, 0.0f64, 0.0f64);
     for row in &rows {
         let items = row["items"].as_array().expect("items");

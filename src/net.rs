@@ -297,8 +297,6 @@ impl Net {
 
     /// The plans' options (on the CPU, the pool of the matrix products): the
     /// level model prepares its graph with them and shares the pool.
-    // level.rs (lot 7) reads it once merged; drop the allow then.
-    #[allow(dead_code)]
     pub(crate) fn run_options(&self) -> &RunOptions {
         &self.options
     }

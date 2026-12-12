@@ -16,7 +16,7 @@
 //! # API for the facade (lot 6)
 //!
 //! ```ignore
-//! let service = LevelService::load(net.clone(), &models_dir, Device::Cpu, threads)?;
+//! let service = LevelService::load(net.clone(), &models_dir, Device::Cpu)?;
 //! // `toby level move ...`, and the same line queued in `toby batch`:
 //! match level::parse_command(&tokens) {
 //!     Ok(req) => service.answer(&game, &req, level::default_cadence(time_control), Some(&search)),
@@ -36,12 +36,11 @@
 //! it wants one. Not here: the `toby level calibration` and `display` lines of
 //! the handshake.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use serde::Deserialize;
-use tract_onnx::prelude::multithread::Executor;
 use tract_onnx::prelude::*;
 
 use crate::board::{Color, Game, Move, Position};
@@ -334,6 +333,8 @@ struct LevelMetaFile {
 /// `toby2_level.onnx` and what its meta says (anchors, bins).
 pub struct LevelNet {
     graph: Box<dyn Runnable>,
+    /// The models folder: what error texts hide.
+    dir: PathBuf,
     anchors: Vec<f64>,
     /// `rating_rbf` of the 73 grid ratings, `[73, 12]` flattened.
     grid_rbf: Vec<f32>,
@@ -358,11 +359,12 @@ struct GraphOut {
 
 impl LevelNet {
     /// Reads `toby2_level.onnx`, checks its sha256 against its `.sha256` file
-    /// and the meta, and tries it once. `embedding`: width of B's tokens.
+    /// and the meta, and tries it once. `embedding`: width of B's tokens;
+    /// `options`: the CPU pool of the `Net` (`Net::run_options`), none on GPU.
     pub fn load(
         dir: &Path,
         device: Device,
-        threads: usize,
+        options: &RunOptions,
         embedding: usize,
     ) -> Result<LevelNet, NetError> {
         let text =
@@ -371,10 +373,12 @@ impl LevelNet {
                 reason: e.to_string(),
             })?;
         let meta: LevelMetaFile = serde_json::from_str(&text).map_err(|e| NetError::Meta {
-            reason: format!("{LEVEL_META_FILE}: {e}"),
+            file: LEVEL_META_FILE.to_string(),
+            reason: e.to_string(),
         })?;
         let wrong = |what: &str| NetError::Meta {
-            reason: format!("{LEVEL_META_FILE}: {what}"),
+            file: LEVEL_META_FILE.to_string(),
+            reason: what.to_string(),
         };
         if meta.anchors.is_empty() || meta.anchors.len() != meta.n_anchor {
             return Err(wrong("anchors"));
@@ -386,20 +390,12 @@ impl LevelNet {
             return Err(wrong("cadences"));
         }
         net::check_sha256(dir, LEVEL_FILE, &meta.onnx.sha256)?;
-        let runtime = net::runtime(device)?;
-        let executor = if threads > 1 {
-            Executor::multithread(threads)
-        } else {
-            Executor::SingleThread
-        };
-        let options = RunOptions {
-            executor: Some(executor),
-            ..RunOptions::default()
-        };
+        let runtime = net::runtime(device, dir)?;
         let (a, wide) = (meta.n_anchor, embedding * meta.n_anchor);
         let f = DatumType::F32;
         let graph = net::prepare(
-            &dir.join(LEVEL_FILE),
+            dir,
+            LEVEL_FILE,
             &[
                 ("base", f, format!("L,{a}")),
                 ("xf", f, format!("L,{wide}")),
@@ -409,18 +405,15 @@ impl LevelNet {
                 ("ctx", f, format!("1,{N_CTX}")),
             ],
             runtime,
-            &options,
-        )
-        .map_err(|err| NetError::Graph {
-            file: LEVEL_FILE.to_string(),
-            reason: net::hide_dir(&format!("{err:#}"), dir),
-        })?;
+            options,
+        )?;
         let grid_rbf = (GRID_START..=GRID_END)
             .step_by(GRID_STEP as usize)
             .flat_map(|elo| encoding::rating_rbf(f64::from(elo)))
             .collect();
         let level = LevelNet {
             graph,
+            dir: dir.to_path_buf(),
             anchors: meta.anchors,
             grid_rbf,
             embedding,
@@ -465,6 +458,7 @@ impl LevelNet {
                 net::tensor(&[k, RBF], rbf)?,
                 net::tensor(&[1, N_CTX], ctx)?,
             ],
+            &self.dir,
         )?;
         Ok(GraphOut {
             moves: net::floats(&out, 0, k * l)?,
@@ -510,13 +504,8 @@ pub struct LevelService {
 }
 
 impl LevelService {
-    pub fn load(
-        net: Arc<Net>,
-        dir: &Path,
-        device: Device,
-        threads: usize,
-    ) -> Result<LevelService, NetError> {
-        let level = LevelNet::load(dir, device, threads, net.meta().embedding)?;
+    pub fn load(net: Arc<Net>, dir: &Path, device: Device) -> Result<LevelService, NetError> {
+        let level = LevelNet::load(dir, device, net.run_options(), net.meta().embedding)?;
         Ok(LevelService { net, level })
     }
 
