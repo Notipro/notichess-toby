@@ -404,44 +404,58 @@ fn quit_ends_the_engine_and_so_does_the_end_of_stdin() {
 
 #[test]
 fn likelihood_is_unavailable_alone_and_in_a_batch() {
-    let out = dialogue(&[
+    let mut s = Session::start(&[]);
+    for l in [
         "toby likelihood e2e4 2000 2100",
         "toby batch begin",
         "toby likelihood e2e4 2000",
         "toby batch end",
-    ]);
+    ] {
+        s.send(l);
+    }
+    let out = s.until_prefix("info string toby batch end");
     let err = "info string toby likelihood error Toby 1.0 is not shipped with this Toby (Maia-3 left out): use 'toby level'";
-    assert_eq!(out[0], err);
-    assert_eq!(out[1], "info string toby likelihood end model T5");
-    assert_eq!(out[2], err);
-    assert_eq!(out[3], "info string toby likelihood end model T5");
-    assert_eq!(out[4], "info string toby batch end");
+    let end = "info string toby likelihood end model T5";
+    let said: Vec<&str> = out
+        .iter()
+        .map(String::as_str)
+        .filter(|l| l.contains("likelihood") || l.contains("batch"))
+        .collect();
+    assert_eq!(
+        said,
+        [err, end, err, end, "info string toby batch end"],
+        "{out:#?}"
+    );
 }
 
 #[test]
 fn level_errors_come_with_their_end_line() {
-    let out = dialogue(&[
+    let mut s = Session::start(&[]);
+    for l in [
         "toby level",
         "toby level move e2e4 foo 1",
         "toby level move e2e4",
-    ]);
+    ] {
+        s.send(l);
+    }
+    // The last one is answered on a thread: wait for its end line.
+    let end = "info string toby level end model toby2-level-v1 values none";
+    let mut out = s.until(|l| l == end);
+    out.extend(s.until(|l| l == end));
+    out.extend(s.until(|l| l == end));
+    let errors: Vec<&str> = out
+        .iter()
+        .map(String::as_str)
+        .filter(|l| l.starts_with("info string toby level error "))
+        .collect();
+    assert_eq!(errors.len(), 3, "{out:#?}");
     assert_eq!(
-        out[0],
+        errors[0],
         "info string toby level error usage: toby level move <uci> [best <cp> played <cp>] [cadence classical|rapid|blitz] [dist <elo>]"
     );
     assert_eq!(
-        out[1],
-        "info string toby level end model toby2-level-v1 values none"
-    );
-    assert_eq!(out[2], "info string toby level error unknown keyword foo");
-    // No network: refused, said, still ended.
-    assert!(
-        out[4].starts_with("info string toby level error "),
-        "{out:#?}"
-    );
-    assert_eq!(
-        out[5],
-        "info string toby level end model toby2-level-v1 values none"
+        errors[1],
+        "info string toby level error unknown keyword foo"
     );
 }
 
