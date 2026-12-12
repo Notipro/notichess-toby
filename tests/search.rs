@@ -371,19 +371,14 @@ fn candidates_and_values_match_stockfish() {
         let cid = id(&case);
         let fen = d["fen"].as_str().expect("fen");
         let recs = sf_records(&sf, &cid, fen);
-        let Some(pass1) = recs
-            .iter()
-            .find(|r| r["pass"] == 1 && r["engine"] == "main")
-        else {
+        let Some(pass1) = recs.iter().find(|r| r["pass"] == 1 && r["role"] == "main") else {
             if !d["values"].is_null() {
                 no_record += 1;
             }
             continue;
         };
         let base = values_of(&pass1["values"]);
-        let spec = recs
-            .iter()
-            .find(|r| r["pass"] == 2 && r["engine"] == "spec");
+        let spec = recs.iter().find(|r| r["pass"] == 2 && r["role"] == "spec");
         let legal = strs(&d["legal"]);
         let mine = (d["seq"] == 0).then(|| nets.get(&cid)).flatten().map(|n| {
             search::top_moves(

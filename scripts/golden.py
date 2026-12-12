@@ -3,29 +3,39 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """Reference fixtures of docs/CONTRACT.md, produced by the reference itself: Toby 2 at TOBY_SRC
-(commit 56ccef2), Stockfish 19 at STOCKFISH, network B at TOBY_WEIGHTS.
+(commit 56ccef2, its key files pinned by sha256), Stockfish 19 at STOCKFISH (binary pinned, its
+`id name` checked), network B at TOBY_WEIGHTS.
 
-    python3 scripts/golden.py --out /out [--set limits,e2e,net,math,rating] [--limit N] [--jobs N]
-                              [--ci-subset [--ci-dir DIR]] [--fresh]
+    python3 scripts/golden.py --out DIR --jobs 3 --threads 2              # the full sets
+    python3 scripts/golden.py --out DIR --set math,rating,limits,e2e,net --ci-subset --jobs 1 --threads 2
+                                                                           # the committed subset (DIR/ci)
+
+--limit N (or limits=N,e2e=N,net=N) and --ci-subset need an --out other than $TOBY_FIXTURES: a partial
+run never overwrites the full sets.
 
 Cases come from positions.build() (seeded, sources pinned). Per case set, two phases, each
-resumable (one part file per case under <out>/.work, merged into the set's files at the end):
+resumable within a run (one part file per case under <out>/.work, merged into the set's files at
+the end; every run tags its engine processes with its own identifier):
 
   uci     the reference engine (toby_uci.main, started as macos_entry.py starts it), driven in UCI
-          with TOBY2_DUMP on, `jobs` engines in parallel: the transcript of each case, its dump lines,
-          every Stockfish exchange of its searches (python-chess's engine log, per Stockfish process);
-          the values those give back must be the engine's; the `toby level` commands
-  layers  this process imports the reference (toby_uci, toby2, toby2net): board, encoding, vocab,
-          net (the heads on the engine's own values), the level curves at full precision
+          with TOBY2_DUMP on, `jobs` engines in parallel, each started with the same preamble: the
+          transcript of each case, its dump lines, every Stockfish exchange of its searches
+          (python-chess's engine log, per Stockfish process); the values those give back must be
+          the engine's, in its order; the `toby level` commands
+  layers  this process imports the reference (toby_uci, toby2, toby2net), `--threads` torch threads
+          (2, as the engine's network): board, encoding, vocab, net (the heads on the engine's own
+          values), the level curves at full precision
 
 Results are the same for any --jobs, except the Stockfish bookkeeping (which process ran a search,
 its `seq`, the option and `ucinewgame` lines python-chess sends only when its state changes): it
-follows the order in which cases reach each engine.
+follows the order in which cases reach each engine. Every search of every Stockfish process is
+written (the merge fails on a hole in a process's `seq`): a failed or retried case closes its engine.
 
 Engines run with TOBY_SF_CACHE_SIZE=0 (every search reaches Stockfish) and TOBY2_SPEC3_MIN_CORES=0
 (no third, speculative Stockfish); both are output-identical in the reference. Volatile output is
-removed before writing (docs/CONTRACT.md). A case whose answer depended on the clock (the time ran
-out) or failed is retried once, then listed in <set>/failures.jsonl and left out of every file.
+removed before writing (docs/CONTRACT.md). A case whose answer could depend on the machine's speed
+(the time ran out, a Stockfish search printed past three seconds) or that failed is retried once on
+a new engine, then listed in <set>/failures.jsonl and left out of every file.
 """
 
 import argparse
@@ -52,10 +62,42 @@ ENGINE_ENV = {"TOBY_SF_CACHE_SIZE": "0", "TOBY2_SPEC3_MIN_CORES": "0", "PYTHONHA
 SETS = ("math", "rating", "limits", "e2e", "net")
 DISPLAY_FILES = {d: f"uci_{d.lower()}" for d in POS.DISPLAYS}
 CASE_FILES = ("cases", "board", "encoding", "vocab", "net", "stockfish", "dump") + tuple(DISPLAY_FILES.values())
-CI_BUDGET = {"limits": 1_600_000, "e2e": 1_100_000, "net": 450_000, "level": 100_000}
 CI_TOTAL_MAX = 5_000_000
+# The committed subset: the first case of every limits family, these cases (protocol scripts, and a `go infinite` whose
+# Deepening prints its `deepened` block), every limits level command (errors and both batches), the first e2e and net
+# cases and the first e2e level commands.
+CI_LIMITS_EXTRA = ("limits-display-14", "limits-protocol-french_aliases", "limits-protocol-invalid_values",
+                   "limits-protocol-illegal_move_in_list", "limits-protocol-short_fen", "limits-protocol-go_mated")
+CI_FIRST = {"e2e": 6, "net": 6, "e2e_level": 4}
 UNSTABLE = ("the time ran out before the full answer", "stopped before the full answer", "Toby 2 failed", "Toby ERROR",
-            "Toby 2 unavailable", "per-move W/D/L unavailable", "deepening stopped")
+            "Toby 2 unavailable", "per-move W/D/L unavailable", "deepening stopped", "dump failed")
+SLOW_MS = 2900   # a Stockfish line past this many ms: it may reprint the MultiPV lines of an unfinished iteration
+# The pinned environment (docs/CONTRACT.md): Stockfish 19 for Linux, the archive of NotiChess's engine catalogue
+# (sha256 9defc0d4...) unpacked; the key files of the reference at REFERENCE_COMMIT.
+STOCKFISH_SHA256 = "0f83d24cc46d2c66c60f16001af5444873bc112b7d028594513426894c12da19"
+STOCKFISH_ID = "Stockfish 19"
+REFERENCE_FILES = {
+    "toby_uci.py": "42726797aadd39919386bd297cd68b9c348a470965baab85f04ec27e5a52c376",
+    "toby2.py": "489033cf4eaebe729ba236c46fccd3932badf19733773dbbeb8bccb2e2caf307",
+    "toby_rating_convert.py": "0b5d3e7853e4bb3afdba6761eeb7f0b13942b0ec7897872d518cb271cb495303",
+    "toby2net/encode.py": "8cd98eef2a8f3f510cc11b518a547239445c789743c5dd3884dcbbbafb7e1255",
+    "toby2net/leela_feats.py": "87020ee7925900bac52e43346179e2412d11d720949d4db631d2443e6a421b22",
+    "toby2net/leela_torch.py": "19f2f438f54e445e1a82102e1ae389dea8a23de7dcbb3afebcfd589468c0b592",
+    "toby2net/levelgen.py": "846122eb1d3e62c8594fd07aeec83c756963fee024a6c7235cafc915dee346bc",
+    "toby2net/levelhead.py": "1d73150e5bbec4d29bd461af33898b5e49ee59fd86d1821575cd20f0daa64ac4",
+    "toby2net/model.py": "4b06ddf6732ca90e49cb1dcc8d3393ee3af9d508b99c583a261c28fb8dcffb91",
+    "nets/toby2_accurate.json": "b1b896986eb14f3bfcea20e77be7da1de10df2b3897138a3a62768e4424210be",
+    "nets/toby2_level_cal.json": "1a104601c5b093ec021d3eb63c057d1206c8f36fc7f1e040765ef56f2efd1e22",
+    "nets/toby2_level_calibration_base.json": "02472f1ae54dc4bb4fe41b18c781a923c53024025a9a6a986d5b602b7cdebb80",
+    "nets/toby2_level_ea_display_fields.json": "f238896e432674be827d4984d1bd5a6d476cffc682cba936e6677ab91076721e",
+    "nets/toby2_standard.json": "395670f85615c0f638c9284e1115a8579fac979d5d7b477a6257147a2f17a1a4",
+    "nets/toby2_level.pt": "6e83ce50c7d688847f5ad8be5c855c2638b6b678004b617ec70e8a639bb7f6ce",
+    "nets/toby2_b.pt": "3219cfc6f01bcd218441f67466475f27b05174fd462c40c8a4053d9753a1b281",
+    "nn/deepening_params.json": "b47ba6536824ebb06ce82551fe06e987c27399b6b6b965dbe4e8f19e47223380",
+    "nn/sf_to_leela.json": "3e9258b14b2eba28bef543caa880f3e7892c22d2dcf5975344a22c9a10320c3c",
+    "nn/wdl_sf_constants.json": "1a76bd4aecc44e1b59f5962612d6c17b808dffd9586810de7affa96fca40dd81",
+}
+VERSIONS = {"torch": "2.4.1", "numpy": "1.26.4", "chess": "1.11.2"}
 
 
 def jdump(obj):
@@ -165,9 +207,46 @@ def floats(t):
 
 
 # ------------------------------------------------------------------------------------------------ the reference in this process
+def sha256(path):
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 22), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def check_environment(src, weights, stockfish):
+    """Stops unless the environment is the pinned one: the reference's key files, network B, Stockfish 19 (its binary and
+    its `id name`), the Python packages. -> what was checked, for run.json."""
+    bad = []
+    for rel, want in REFERENCE_FILES.items():
+        p = Path(weights) if rel == "nets/toby2_b.pt" else Path(src) / rel
+        got = sha256(p) if p.exists() else "missing"
+        if got != want:
+            bad.append(f"{p}: {got}")
+    got = sha256(stockfish) if Path(stockfish).exists() else "missing"
+    if got != STOCKFISH_SHA256:
+        bad.append(f"{stockfish}: {got}")
+    r = subprocess.run([stockfish], input="uci\nquit\n", capture_output=True, text=True, timeout=60)
+    name = next((ln[len("id name "):] for ln in r.stdout.splitlines() if ln.startswith("id name ")), "")
+    if name.split(" ")[:2] != STOCKFISH_ID.split(" "):
+        bad.append(f"Stockfish id name {name!r}")
+    import chess
+    import numpy
+    import torch
+    found = {"torch": torch.__version__, "numpy": numpy.__version__, "chess": chess.__version__}
+    bad += [f"{k} {v} (pinned {VERSIONS[k]})" for k, v in found.items() if v.split("+")[0] != VERSIONS[k]]
+    if bad:
+        raise SystemExit("environment differs from the pinned one:\n  " + "\n  ".join(bad))
+    return {"reference_files": REFERENCE_FILES, "stockfish_sha256": STOCKFISH_SHA256, "stockfish_id": name,
+            "python": sys.version.split()[0], **found}
+
+
 class Reference:
     def __init__(self, a):
         self.src, self.weights, self.stockfish = a.toby_src, a.weights, a.stockfish
+        self.environment = check_environment(self.src, self.weights, self.stockfish)
         os.environ.update(ENGINE_ENV)
         os.environ.update(TOBY_STOCKFISH=self.stockfish, TOBY2_WEIGHTS=self.weights)
         os.environ.pop("TOBY2_DUMP", None)
@@ -250,7 +329,8 @@ def is_final(line):
 
 
 class Engine:
-    """One toby_uci.py process; lines read by a thread; every wait bounded."""
+    """One reference engine process; lines read by a thread; every wait bounded. Started with the preamble every case
+    then follows (docs/CONTRACT.md): `uci`, `isready`, the default options, `position startpos`, `go movetime 300`."""
 
     def __init__(self, ref, work, tag, timeout):
         self.timeout = timeout
@@ -268,12 +348,16 @@ class Engine:
         self.p = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--engine-launcher", str(cap),
                                    "--toby-src", ref.src], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.err,
                                   text=True, encoding="utf-8", bufsize=1, env=env, cwd=ref.src)
-        self.q = queue.Queue()
-        threading.Thread(target=self._reader, daemon=True).start()
-        self.startup = self.converse(["uci", "isready"])
-        self.converse(option_lines(POS.DEFAULT_OPTIONS) + ["position startpos", "go movetime 300"])   # once-only messages
-        self.pos = self.dump.stat().st_size if self.dump.exists() else 0
-        self.boot = self.searches()   # Stockfish's warm-up at the engine's start (toby_uci.preload_lc0), before any case
+        try:
+            self.q = queue.Queue()
+            threading.Thread(target=self._reader, daemon=True).start()
+            self.startup = self.converse(["uci", "isready"])
+            self.converse(option_lines(POS.DEFAULT_OPTIONS) + ["position startpos", "go movetime 300"])   # once-only messages
+            self.pos = self.dump.stat().st_size if self.dump.exists() else 0
+            self.boot = self.searches()   # Stockfish's warm-up at the engine's start (toby_uci.preload_lc0), before any case
+        except BaseException:
+            self.close()
+            raise
 
     def searches(self):
         """The Stockfish searches of the case just answered, once every search it started has ended (a speculative
@@ -401,7 +485,9 @@ def display_of(case):
 
 
 def run_uci_phase(ref, a, prog, setname, cases, levels, work):
-    """Every case and level command through the engines; part files in work/uci."""
+    """Every case and level command through the engines; part files in work/uci. Engine processes are tagged
+    `<set>-<run>-<job>-<n>`: unique across the runs that fill one work directory. A case that is not answered cleanly
+    closes its engine (its other searches stay a complete sequence) and is retried once on a new one."""
     pdir = work / "uci"
     pdir.mkdir(parents=True, exist_ok=True)
     items = [("case", c) for c in cases] + [("level", lv) for lv in levels]
@@ -421,9 +507,9 @@ def run_uci_phase(ref, a, prog, setname, cases, levels, work):
     def new_engine(job):
         with lock:
             counter[0] += 1
-            tag = f"{setname}-{job}-{counter[0]}"
+            tag = f"{setname}-{a.run_id}-{job}-{counter[0]}"
         eng = Engine(ref, work, tag, a.case_timeout)
-        write_json(pdir / f"_startup-{tag}.json", {"stockfish": eng.boot})
+        write_json(pdir / f"_startup-{tag}.json", {"stockfish": [strip_private(r) for r in eng.boot]})
         if need_handshake:
             p = pdir / "limits-protocol-handshake.json"
             with lock:
@@ -432,6 +518,29 @@ def run_uci_phase(ref, a, prog, setname, cases, levels, work):
                     write_json(p, {"id": "limits-protocol-handshake", "display": "Standard", "status": "ok",
                                    "sent": sent, "received": norm_uci(got), "dump": []})
         return eng
+
+    def answer(eng, kind, item):
+        if kind == "case":
+            sent, got = eng.converse(case_lines(item), deepening=expects_deepening(item))
+        else:
+            sent, got = eng.converse(level_lines(item))
+        dump = [norm_dump(d) for d in eng.read_dump()]
+        recs = eng.searches()
+        slow = sum(1 for r in recs if r["_slow"])
+        recs = [strip_private(r) for r in recs]
+        bad = [line for line in got if any(u in line for u in UNSTABLE)]
+        matched = match_items(item, got, [parses(ref.TU, it["command"]) for it in item["items"]]) if kind == "level" else None
+        wrong = check_sf(dump, recs, levels_searched(item, matched) if kind == "level" else [])
+        status = (f"unstable: {bad[0]}" if bad else
+                  f"unstable: {slow} Stockfish searches ran past {SLOW_MS} ms" if slow else
+                  "level answers do not match the commands" if kind == "level" and matched is None else
+                  f"Stockfish records do not give the engine's values back (searches {wrong})" if wrong else "ok")
+        res = {"id": item["id"], "status": status, "sent": sent, "received": norm_uci(got), "dump": dump, "stockfish": recs}
+        if kind == "case":
+            res["display"] = display_of(item)
+        else:
+            res["matched"] = matched
+        return res
 
     def worker(job):
         eng = None
@@ -446,27 +555,15 @@ def run_uci_phase(ref, a, prog, setname, cases, levels, work):
                     try:
                         if eng is None:
                             eng = new_engine(job)
-                        if kind == "case":
-                            sent, got = eng.converse(case_lines(item), deepening=expects_deepening(item))
-                        else:
-                            sent, got = eng.converse(level_lines(item))
-                        dump = [norm_dump(d) for d in eng.read_dump()]
-                        recs = eng.searches()
-                        bad = [line for line in got if any(u in line for u in UNSTABLE)]
-                        wrong = check_sf(dump, recs, levels_searched(item, got) if kind == "level" else [])
-                        status = (f"unstable: {bad[0]}" if bad else
-                                  f"Stockfish records do not give the engine's values back (searches {wrong})" if wrong else "ok")
-                        res = {"id": item["id"], "status": status, "sent": sent, "received": norm_uci(got), "dump": dump,
-                               "stockfish": recs, "attempts": attempt}
-                        if kind == "case":
-                            res["display"] = display_of(item)
+                        res = answer(eng, kind, item)
                     except (TimeoutError, EngineDied, OSError) as exc:
-                        res = {"id": item["id"], "status": f"error: {type(exc).__name__}: {exc}", "attempts": attempt}
-                        if eng is not None:
-                            eng.close()
-                        eng = None
+                        res = {"id": item["id"], "status": f"error: {type(exc).__name__}: {exc}"}
+                    res["attempts"] = attempt
                     if res["status"] == "ok":
                         break
+                    if eng is not None:   # its searches end here: no hole in any sequence
+                        eng.close()
+                    eng = None
                 write_json(pdir / f"{item['id']}.json", res)
                 prog.tick()
         finally:
@@ -480,6 +577,10 @@ def run_uci_phase(ref, a, prog, setname, cases, levels, work):
     with ThreadPoolExecutor(jobs) as ex:
         for f in [ex.submit(worker, j) for j in range(jobs)]:
             f.result()
+
+
+def strip_private(r):
+    return {k: v for k, v in r.items() if not k.startswith("_")}
 
 
 # ------------------------------------------------------------------------------------------------ layers phase
@@ -570,34 +671,27 @@ def layers_for(ref, case, root_dump, stats, engine):
 
 
 def level_detail(ref, lv, uci_part):
-    """Each level command's numbers at full precision (toby2net.levelgen.GenService.move, as toby_uci.level_move), or None."""
+    """Per item: `lines`, the received lines that answer it (match_items), and for an answered command its numbers at full
+    precision (toby2net.levelgen.GenService.move, as toby_uci.level_move); `error` for a command answered by an error."""
     TU = ref.TU
-    answers = match_levels(lv, uci_part.get("received", []))
     out = []
     for k, it in enumerate(lv["items"]):
-        try:
-            la = TU.parse_level(it["command"].split())
-        except (ValueError, IndexError):
-            out.append(None)
+        m = uci_part["matched"][k]
+        d = {"lines": m["lines"]}
+        out.append(d)
+        if any(ln.startswith("info string toby level error") for ln in m["lines"]):
+            d["error"] = True
             continue
+        la = TU.parse_level(it["command"].split())
         b = ref.board(it["root_fen"], it["moves"])
         cad = la["cad"] or TU.TC_CADENCE.get(lv["options"]["Time Control"], "classical")
-        try:
-            legal = ref.chess.Move.from_uci(la["u"]) in b.legal_moves
-        except ValueError:
-            legal = False
-        if cad not in TU.TC_CADENCE.values() or not legal:
-            out.append(None)
-            continue
         best, played = la["best"], la["played"]
         if best is None or played is None:   # the engine searched them (or had no Stockfish: none)
-            best = played = None
-            if answers[k] is not None and answers[k][1] is not None:
-                best, played = answers[k][1], answers[k][2]
+            best, played = m["best"], m["played"]
         r = ref.level_service.move(b, la["u"], cad, best, played, la["dist"])
-        out.append({"cadence": cad, "best": best, "played": played, "curve": floats(r["curve"]), "move": floats(r["move"]),
-                    "loss": None if r["loss"] is None else floats(r["loss"]),
-                    "dist": [[u, p] for u, p in r["dist"].items()] if r.get("dist") else None, "p_played": r.get("p_played")})
+        d.update({"cadence": cad, "best": best, "played": played, "curve": floats(r["curve"]), "move": floats(r["move"]),
+                  "loss": None if r["loss"] is None else floats(r["loss"]),
+                  "dist": [[u, p] for u, p in r["dist"].items()] if r.get("dist") else None, "p_played": r.get("p_played")})
     return out
 
 
@@ -727,11 +821,26 @@ class SFLog:
                 b = self.open.pop(pid)
                 seq = self.seq.get(pid, 0)
                 self.seq[pid] = seq + 1
-                done.append({"engine": self.name(pid, b["role"]), "process": self.process, "seq": seq, "pass": b["begin"],
+                name = self.name(pid, b["role"])
+                done.append({"engine": f"{self.process}/{name}", "role": name, "process": self.process, "seq": seq, "pass": b["begin"],
                              "fen": b["fen"], "nodes": b["nodes"], "legal": b["legal"], "searchmoves": b["searchmoves"],
-                             "sent": buf["sent"], "received": norm_sf(buf["received"]), "values": r["values"]})
+                             "sent": buf["sent"], "received": norm_sf(buf["received"]), "values": r["values"],
+                             "_slow": slow_search(buf["received"])})
                 self.lines[pid] = {"sent": [], "received": []}
         return done
+
+
+def slow_search(received):
+    """A search that ran past three seconds: Stockfish then prints `currmove` lines and may reprint the MultiPV lines
+    of an unfinished iteration, which can change the order of the values and the nodes read at a depth."""
+    for line in received:
+        t = line.split()
+        if t[:1] == ["info"] and t[1:2] != ["string"]:
+            if "currmove" in t:
+                return True
+            if "time" in t and t.index("time") + 1 < len(t) and int(t[t.index("time") + 1]) > SLOW_MS:
+                return True
+    return False
 
 
 def check_sf(dump, recs, searched):
@@ -757,7 +866,7 @@ def check_sf(dump, recs, searched):
                 continue
             used.add(p2[0])
             merged.update({u: cp for u, cp in recs[p2[0]]["values"] or [] if u in merged})
-        if merged != d["values"]:
+        if list(merged.items()) != list(d["values"].items()):   # the order too: ties break on it
             bad.append(k)
     for fen, best, played, u in searched:
         p1 = [i for i, r in enumerate(recs) if r["pass"] == 1 and r["fen"] == fen and i not in used]
@@ -771,47 +880,51 @@ def check_sf(dump, recs, searched):
     return bad
 
 
-def level_answers(received):
-    """[(move, best, played)] of the level answers the engine printed, in output order; best / played are None unless
-    the engine searched the values itself ('values searched')."""
-    out, last = [], None
+def parses(TU, command):
+    """Whether toby_uci.parse_level accepts the command (a batch answers the others only at its end)."""
+    try:
+        TU.parse_level(command.split())
+        return True
+    except (ValueError, IndexError):
+        return False
+
+
+def match_items(lv, received, ok):
+    """Per item of a level case: the lines that answer it (curve, dist and end lines, or error and end lines) and, when
+    the engine searched its values, best / played. toby_uci.run_batch answers a command whose syntax is wrong when it
+    arrives, before every other answer of the batch, and the others at the batch's end, in command order. ok: what
+    `parses` says of each command. None when the lines do not match the commands."""
+    blocks, cur = [], []
     for ln in received:
-        t = ln.split()
-        if ln.startswith("info string toby level end"):
-            if last is not None:
-                s = "searched" in t
-                out.append((last, int(t[t.index("best") + 1]) if s else None, int(t[t.index("played") + 1]) if s else None))
-            last = None
-        elif ln.startswith("info string toby level ") and len(t) > 5 and t[4] not in ("error", "calibration", "display", "end"):
-            last = t[4]
+        if ln.startswith(("info string toby level calibration", "info string toby level display")):
+            continue
+        if ln.startswith(("info string toby level ", "info string toby dist ")):
+            cur.append(ln)
+            if ln.startswith("info string toby level end"):
+                blocks.append(cur)
+                cur = []
+    order = [k for k, good in enumerate(ok) if not good] + [k for k, good in enumerate(ok) if good]
+    if len(blocks) != len(order) or len(order) != len(lv["items"]):
+        return None
+    out = [None] * len(order)
+    for k, blk in zip(order, blocks):
+        end = blk[-1].split()
+        s = "searched" in end
+        out[k] = {"lines": blk, "best": int(end[end.index("best") + 1]) if s else None,
+                  "played": int(end[end.index("played") + 1]) if s else None}
     return out
 
 
-def match_levels(lv, received):
-    """For each item of a level case, its answer (move, best, played) or None: matched by move, in command order (the
-    errors of a batch are printed when the command arrives, the answers at its end)."""
-    answers = level_answers(received)
-    taken, res = set(), []
-    for it in lv["items"]:
-        t = it["command"].split()
-        u = t[3] if len(t) > 3 else None
-        k = next((i for i, a in enumerate(answers) if i not in taken and a[0] == u), None)
-        if k is not None:
-            taken.add(k)
-        res.append(None if k is None else answers[k])
-    return res
-
-
-def levels_searched(lv, received):
+def levels_searched(lv, matched):
     """(fen, best, played, move) of each level command whose values the engine searched itself."""
     import chess
     out = []
-    for it, a in zip(lv["items"], match_levels(lv, received)):
-        if a is not None and a[1] is not None:
+    for it, m in zip(lv["items"], matched or []):
+        if m is not None and m["best"] is not None:
             b = chess.Board(it["root_fen"])
             for u in it["moves"]:
                 b.push_uci(u)
-            out.append((b.fen(), a[1], a[2], a[0]))
+            out.append((b.fen(), m["best"], m["played"], it["command"].split()[3]))
     return out
 
 
@@ -829,11 +942,16 @@ def merge_set(prog, setname, cases, levels, work, out):
     d = out / setname
     d.mkdir(parents=True, exist_ok=True)
     fh = {name: open(d / f"{name}.jsonl", "w") for name in CASE_FILES + ("level", "failures")}
-    n_ok = 0
+    n_ok, seqs, retried = 0, {}, 0
+
+    def sf_write(cid, recs):
+        for r in recs:
+            seqs.setdefault(r["engine"], []).append(r["seq"])
+            fh["stockfish"].write(jdump({"id": cid, **r}) + "\n")
+
     try:
         for p in sorted((work / "uci").glob("_startup-*.json")) if setname != "net" else []:   # id "startup": no case
-            for r in read_json(p)["stockfish"]:
-                fh["stockfish"].write(jdump({"id": "startup", **r}) + "\n")
+            sf_write("startup", read_json(p)["stockfish"])
         handshake = read_json(work / "uci" / "limits-protocol-handshake.json")
         if handshake:
             fh["uci_standard"].write(jdump({"id": handshake["id"], "sent": handshake["sent"], "received": handshake["received"]}) + "\n")
@@ -855,8 +973,8 @@ def merge_set(prog, setname, cases, levels, work, out):
                 if lay.get(name) is not None:
                     fh[name].write(jdump({"id": cid, **lay[name]}) + "\n")
             if setname != "net":
-                for r in u["stockfish"]:
-                    fh["stockfish"].write(jdump({"id": cid, **r}) + "\n")
+                sf_write(cid, u["stockfish"])
+                retried += u.get("attempts", 1) > 1
                 for k, dl in enumerate(u["dump"]):
                     fh["dump"].write(jdump({"id": cid, "seq": k, **dl}) + "\n")
                 fh[DISPLAY_FILES[u["display"]]].write(jdump({"id": cid, "sent": u["sent"], "received": u["received"]}) + "\n")
@@ -868,8 +986,7 @@ def merge_set(prog, setname, cases, levels, work, out):
                 continue
             fh["level"].write(jdump({"id": lv["id"], "kind": lv["kind"], "options": lv["options"], "items": lv["items"],
                                      "sent": u["sent"], "received": u["received"], "detail": lay["detail"]}) + "\n")
-            for r in u["stockfish"]:
-                fh["stockfish"].write(jdump({"id": lv["id"], **r}) + "\n")
+            sf_write(lv["id"], u["stockfish"])
     finally:
         for f in fh.values():
             f.close()
@@ -878,6 +995,10 @@ def merge_set(prog, setname, cases, levels, work, out):
         if p.stat().st_size == 0 and name != "failures":
             p.unlink()
     prog.say(f"{setname}: {n_ok}/{len(cases)} cases written, failures in {d / 'failures.jsonl'}")
+    holes = {e: sorted(v) for e, v in seqs.items() if sorted(v) != list(range(len(v)))}
+    if holes:   # tests/stockfish.rs replays every engine from its seq 0: a hole breaks it
+        raise SystemExit(f"{setname}: Stockfish sequences with holes: {list(holes)[:5]}")
+    return {"stockfish_engines": len(seqs), "stockfish_searches": sum(map(len, seqs.values())), "retried": retried}
 
 
 # ------------------------------------------------------------------------------------------------ math.json, rating.json
@@ -1106,57 +1227,59 @@ def rating_fixtures(ref):
 
 # ------------------------------------------------------------------------------------------------ committed subset
 def ci_subset(prog, out, ci_dir):
-    """tests/fixtures: whole cases of each set (every file of an id), greedily in set order within a byte budget."""
+    """tests/fixtures: everything this run wrote (math.json, rating.json, every file of each set) for the cases of
+    ci_selection, run whole (--jobs 1: one engine, every Stockfish process with all its searches, in order, as
+    tests/stockfish.rs replays them). Stops if a case failed or above CI_TOTAL_MAX."""
     if ci_dir.exists():
         shutil.rmtree(ci_dir)
     ci_dir.mkdir(parents=True)
-    total = 0
     for name in ("math.json", "rating.json"):
         if (out / name).exists():
             shutil.copy(out / name, ci_dir / name)
-            total += (ci_dir / name).stat().st_size
     for setname in ("limits", "e2e", "net"):
         d = out / setname
-        if not (d / "cases.jsonl").exists():
-            continue
-        lines = {}
-        for f in sorted(d.glob("*.jsonl")):
-            if f.stem in ("level", "failures"):
-                continue
-            for line in open(f):
-                lines.setdefault(json.loads(line)["id"], []).append((f.stem, line))
-        order = [json.loads(line)["id"] for line in open(d / "cases.jsonl")]
-        if "limits-protocol-handshake" in lines:
-            order.insert(0, "limits-protocol-handshake")
-        if "startup" in lines:   # the Stockfish searches made at the engines' start
-            order.insert(0, "startup")
-        budget, keep = CI_BUDGET[setname], []
-        for cid in order:
-            size = sum(len(x) for _, x in lines.get(cid, []))
-            if size <= budget and size <= CI_BUDGET[setname] // 4:
-                keep.append(cid)
-                budget -= size
-        sd = ci_dir / setname
-        sd.mkdir()
-        files = {}
-        for cid in keep:
-            for stem, line in lines[cid]:
-                files.setdefault(stem, []).append(line)
-        for stem, ls in files.items():
-            (sd / f"{stem}.jsonl").write_text("".join(ls))
-        if (d / "level.jsonl").exists():
-            budget, ls = CI_BUDGET["level"], []
-            for line in open(d / "level.jsonl"):
-                if len(line) <= budget:
-                    ls.append(line)
-                    budget -= len(line)
-            (sd / "level.jsonl").write_text("".join(ls))
-        size = sum(f.stat().st_size for f in sd.iterdir())
-        total += size
-        prog.say(f"ci subset {setname}: {len(keep)} cases, {size / 1e6:.2f} MB")
+        if (d / "cases.jsonl").exists():
+            if (d / "failures.jsonl").stat().st_size:
+                raise SystemExit(f"committed subset: failures in {setname} ({d / 'failures.jsonl'})")
+            (ci_dir / setname).mkdir()
+            for f in d.glob("*.jsonl"):
+                if f.stem != "failures":
+                    shutil.copy(f, ci_dir / setname / f.name)
+            prog.say(f"ci subset {setname}: {sum(1 for _ in open(d / 'cases.jsonl'))} cases")
+    total = sum(f.stat().st_size for f in ci_dir.rglob("*") if f.is_file())
     prog.say(f"ci subset total {total / 1e6:.2f} MB in {ci_dir}")
     if total >= CI_TOTAL_MAX:
-        raise SystemExit(f"committed subset {total} bytes, limit {CI_TOTAL_MAX}")
+        raise SystemExit(f"committed subset {total} bytes, over {CI_TOTAL_MAX}: shorten ci_selection")
+
+
+def set_limit(spec, setname):
+    """--limit: one number for every set, or set=number pairs (a case set not named: no limit; any other name stops)."""
+    if "=" not in spec:
+        return int(spec)
+    pairs = dict(p.split("=", 1) for p in spec.split(",") if p)
+    unknown = sorted(set(pairs) - {"limits", "e2e", "net"})
+    if unknown:
+        raise SystemExit(f"--limit: no case set {unknown}")
+    return int(pairs.get(setname, 0))
+
+
+def ci_selection(setname, cases, levels):
+    """The cases of the committed subset: the first case of every limits family, CI_LIMITS_EXTRA (protocol scripts, a
+    `go infinite` with its `deepened` block) and every limits level command (errors, both batches); the first e2e and
+    net cases and e2e level commands (CI_FIRST)."""
+    if setname == "limits":
+        keep, seen = set(CI_LIMITS_EXTRA), set()
+        missing = keep - {c["id"] for c in cases}
+        if missing:
+            raise SystemExit(f"committed subset: no case {sorted(missing)}")
+        for c in cases:
+            if c["tags"]["family"] not in seen:
+                seen.add(c["tags"]["family"])
+                keep.add(c["id"])
+        return [c for c in cases if c["id"] in keep], levels
+    if setname == "e2e":
+        return cases[:CI_FIRST["e2e"]], levels[:CI_FIRST["e2e_level"]]
+    return cases[:CI_FIRST["net"]], levels
 
 
 # ------------------------------------------------------------------------------------------------ main
@@ -1166,13 +1289,13 @@ def main():
         engine_launcher(src, sys.argv[2])
         return
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--out", default=os.environ.get("TOBY_FIXTURES", "fixtures"))
+    ap.add_argument("--out", required=True, help="output directory (not $TOBY_FIXTURES for a partial run)")
     ap.add_argument("--set", default="all", help=f"comma list of {', '.join(SETS)}, 'all' or 'none'")
-    ap.add_argument("--limit", type=int, default=0, help="first N cases and first N level commands of each set (0: all)")
+    ap.add_argument("--limit", default="0", help="first N cases and first N level commands of each set, or per set: 'limits=24,e2e=10,net=8' (0: all)")
     ap.add_argument("--jobs", type=int, default=2, help="engines in parallel (each: 2 torch threads, 2 Stockfish)")
-    ap.add_argument("--threads", type=int, default=0, help="torch threads of this process (0: the usable cores)")
+    ap.add_argument("--threads", type=int, default=2, help="torch threads of this process (2, as the engine's network)")
     ap.add_argument("--case-timeout", type=float, default=900.0, help="seconds, per wait for the engine")
-    ap.add_argument("--ci-subset", action="store_true", help="then write the committed subset")
+    ap.add_argument("--ci-subset", action="store_true", help="run the committed subset's cases (ci_selection) and write it")
     ap.add_argument("--ci-dir", help="default: <out>/ci (copied to tests/fixtures by hand)")
     ap.add_argument("--fresh", action="store_true", help="forget the parts of an earlier run")
     ap.add_argument("--keep-work", action="store_true", help="keep <out>/.work (parts, engine logs) after the merge")
@@ -1180,11 +1303,19 @@ def main():
     ap.add_argument("--weights", default=os.environ.get("TOBY_WEIGHTS", "/opt/toby/nets/toby2_b.pt"))
     ap.add_argument("--stockfish", default=os.environ.get("STOCKFISH", "/opt/stockfish/stockfish"))
     a = ap.parse_args()
+    a.run_id = time.strftime("%H%M%S")   # tags this run's engine processes (unique across resumed runs)
     sets = list(SETS) if a.set == "all" else [] if a.set == "none" else [s.strip() for s in a.set.split(",") if s.strip()]
     for s in sets:
         if s not in SETS:
             raise SystemExit(f"unknown set {s}")
+    for s in ("limits", "e2e", "net"):
+        set_limit(a.limit, s)   # stops on a name that is not a case set
+    if a.ci_subset and a.limit != "0":
+        raise SystemExit("--ci-subset chooses its cases: no --limit with it")
     out = Path(a.out)
+    full = os.environ.get("TOBY_FIXTURES")
+    if (a.limit != "0" or a.ci_subset or a.set != "all") and full and out.resolve() == Path(full).resolve():
+        raise SystemExit(f"a partial run writes elsewhere than $TOBY_FIXTURES ({full}): give another --out")
     out.mkdir(parents=True, exist_ok=True)
     work = out / ".work"
     if a.fresh and work.exists():
@@ -1197,10 +1328,8 @@ def main():
     t_all = time.time()
     ref = Reference(a) if sets else None
     if ref is not None:
-        import chess
-        import torch
-        run.update({"reference_commit": REFERENCE_COMMIT, "torch": torch.__version__, "python": sys.version.split()[0],
-                    "chess": chess.__version__, "threads": ref.threads, "jobs": a.jobs, "limit": a.limit})
+        run.update({"reference_commit": REFERENCE_COMMIT, "environment": ref.environment, "threads": ref.threads,
+                    "jobs": a.jobs, "limit": a.limit, "ci_subset": a.ci_subset, "run_id": a.run_id})
     data = None
     if any(s in sets for s in ("limits", "e2e", "net")):
         t = time.time()
@@ -1216,8 +1345,11 @@ def main():
             write_json(out / "rating.json", rating_fixtures(ref))
         else:
             cases, levels = data[s]["cases"], data[s]["level"]
-            if a.limit:
-                cases, levels = cases[:a.limit], levels[:a.limit]
+            n = set_limit(a.limit, s)
+            if n:
+                cases, levels = cases[:n], levels[:n]
+            if a.ci_subset:
+                cases, levels = ci_selection(s, cases, levels)
             swork = work / s
             if s != "net":
                 ts = time.time()
@@ -1226,7 +1358,7 @@ def main():
             ts = time.time()
             run_layers_phase(ref, prog, s, cases, levels, swork, stats)
             stats["layers_s"] = round(time.time() - ts, 1)
-            merge_set(prog, s, cases, levels, swork, out)
+            stats.update(merge_set(prog, s, cases, levels, swork, out))
             stats["cases"], stats["levels"] = len(cases), len(levels)
             stats["failures"] = sum(1 for _ in open(out / s / "failures.jsonl"))
             if not a.keep_work:
@@ -1235,10 +1367,10 @@ def main():
         run.setdefault("sets", {})[s] = stats
         prog.say(f"{s}: done {stats}")
         write_json(run_path, run)
-    if a.ci_subset:
-        ci_subset(prog, out, Path(a.ci_dir) if a.ci_dir else out / "ci")
     if not a.keep_work:
         shutil.rmtree(work / "sources", ignore_errors=True)
+    if a.ci_subset:
+        ci_subset(prog, out, Path(a.ci_dir) if a.ci_dir else out / "ci")
     prog.say(f"all done in {(time.time() - t_all) / 60:.1f} min")
 
 

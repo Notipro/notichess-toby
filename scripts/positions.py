@@ -605,7 +605,8 @@ def protocol_cases():
                R0_W, "", opts(), "movetime 300"),
         script("newgame_twice", ["ucinewgame", "position startpos moves d2d4", "ucinewgame", "position startpos moves e2e4",
                                  "go movetime 300"], START, "e2e4", opts(), "movetime 300"),
-        script("go_mated", ["position fen 6k1/5ppp/8/8/8/8/5PPP/1r4K1 w - - 0 1", "go infinite"], layers=False),
+        script("go_mated", ["position fen 6k1/5ppp/8/8/8/8/5PPP/1r4K1 w - - 0 1", "go infinite"],
+               "6k1/5ppp/8/8/8/8/5PPP/1r4K1 w - - 0 1", "", opts(), "infinite"),
     ]
 
 
@@ -617,7 +618,7 @@ LEVEL_LIMITS = [   # (name, root_fen, moves, command tail): errors, edge values,
     ("promo_q_given", "1n6/P7/8/8/8/8/6k1/4K3 w - - 0 1", "", "move a7b8q best 900 played 900 cadence blitz"),
     ("single", "6k1/8/8/8/8/8/6q1/7K w - - 0 1", "", "move h1g2"),
     ("repetition", START, f"{KNIGHTS} {KNIGHTS}", "move g1f3 cadence classical"),
-    ("fifty", FIFTY.format(turn="w", h=99), "", "move a1a8"),
+    ("fifty", FIFTY.format(turn="w", h=99), "", "move a1a8 best 1500 played 1450"),   # given: a search here weighs 400 kB
     ("fullmove_300", R0_W.rsplit(" ", 2)[0] + " 0 300", "", "move e1g1 best 30 played 30"),
     ("mates", "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1", "", "move d1d8 best 10000 played 10000"),
     ("mated_value", "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1", "", "move g1f1 best 10000 played -10000"),
