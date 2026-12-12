@@ -97,6 +97,7 @@ impl PieceType {
 }
 
 const fn bb(sq: Square) -> Bitboard {
+    debug_assert!(sq < 64, "square off the board");
     1 << sq
 }
 
@@ -255,6 +256,7 @@ impl Move {
     };
 
     pub fn new(from: Square, to: Square, promotion: Option<PieceType>) -> Move {
+        debug_assert!(from < 64 && to < 64, "square off the board");
         Move {
             from,
             to,
@@ -325,8 +327,8 @@ pub struct Position {
     turn: Color,
     castling_rights: Bitboard,
     ep_square: Option<Square>,
-    halfmove_clock: u32,
-    fullmove_number: u32,
+    halfmove_clock: u64,
+    fullmove_number: u64,
 }
 
 impl Default for Position {
@@ -356,7 +358,8 @@ impl Position {
     /// python-chess `Board(fen)`: missing fields take their defaults (White,
     /// no castling, no en passant, 0, 1); a full-move number of 0 reads as 1;
     /// the position itself is not checked (no king, pawns on the last rank...).
-    /// Counters above `u32::MAX`, which python-chess reads, are refused.
+    /// Counters above `i64::MAX` are refused: python-chess reads them, the
+    /// reference then fails on them (`torch.tensor` of the rule-50 counter).
     pub fn from_fen(fen: &str) -> Result<Position, BoardError> {
         let invalid = || BoardError::InvalidFen(fen.to_string());
         let mut parts = fen.split_whitespace();
@@ -374,13 +377,13 @@ impl Position {
             None | Some("-") => None,
             Some(s) => Some(parse_square(s).ok_or_else(invalid)?),
         };
-        let counter = |part: Option<&str>, default: u32| -> Result<u32, BoardError> {
+        let counter = |part: Option<&str>, default: u64| -> Result<u64, BoardError> {
             match part {
                 None => Ok(default),
                 Some(s) => s
                     .parse::<i64>()
                     .ok()
-                    .and_then(|v| u32::try_from(v).ok())
+                    .and_then(|v| u64::try_from(v).ok())
                     .ok_or_else(invalid),
             }
         };
@@ -514,11 +517,11 @@ impl Position {
         self.turn
     }
 
-    pub fn halfmove_clock(&self) -> u32 {
+    pub fn halfmove_clock(&self) -> u64 {
         self.halfmove_clock
     }
 
-    pub fn fullmove_number(&self) -> u32 {
+    pub fn fullmove_number(&self) -> u64 {
         self.fullmove_number
     }
 
@@ -1078,13 +1081,18 @@ impl Position {
     }
 
     /// python-chess `push` without the move stack. The move must be legal (or
-    /// null); it is not checked.
+    /// null), as `legal_moves` or `parse_uci` give it; checked in debug builds
+    /// only.
     pub fn push(&mut self, m: Move) {
+        debug_assert!(
+            m.is_null() || self.is_legal(m),
+            "push of an illegal move {m}"
+        );
         let m = self.castling_to_rook(m);
         let ep_square = self.ep_square.take();
-        self.halfmove_clock += 1;
+        self.halfmove_clock = self.halfmove_clock.saturating_add(1);
         if self.turn == Color::Black {
-            self.fullmove_number += 1;
+            self.fullmove_number = self.fullmove_number.saturating_add(1);
         }
         if m.is_null() {
             self.turn = !self.turn;
@@ -1144,7 +1152,12 @@ impl Position {
 
     /// python-chess `san`: disambiguation by file, then rank, then both;
     /// `x`, `=Q`, `O-O`, `O-O-O`, then `+` or `#`. The null move is `--`.
+    /// The move must be legal (checked in debug builds only).
     pub fn san(&self, m: Move) -> String {
+        debug_assert!(
+            m.is_null() || self.is_legal(m),
+            "san of an illegal move {m}"
+        );
         let san = self.san_without_suffix(m);
         if m.is_null() {
             return san;

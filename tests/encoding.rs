@@ -4,6 +4,9 @@
 //! (`encoding.jsonl`), and hand-checked cases of `lc0_history`,
 //! `choose_transform`, `lc0_planes` and the context inputs.
 
+mod common;
+
+use common::{fixtures, game_of};
 use notichess_toby::board::{Color, Game};
 use notichess_toby::encoding::{
     choose_transform, encode, lc0_history, log1p_sleef, rating_rbf, side_inputs, Cadence, Context,
@@ -11,83 +14,6 @@ use notichess_toby::encoding::{
 };
 use notichess_toby::rating::{side_ratings, venue, RatingSource};
 use serde_json::Value;
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-
-// ---- fixtures (docs/CONTRACT.md)
-
-fn require_model() -> bool {
-    std::env::var("TOBY_REQUIRE_MODEL").as_deref() == Ok("1")
-}
-
-fn read_jsonl(path: &Path) -> Vec<Value> {
-    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    text.lines()
-        .filter(|l| !l.trim().is_empty())
-        .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{}: {e}", path.display())))
-        .collect()
-}
-
-/// `(case, row)` of `file` in every fixture set (committed subset, then
-/// `$TOBY_FIXTURES`), joined on `id` with `cases.jsonl`.
-fn fixtures(file: &str) -> Vec<(Value, Value)> {
-    let mut roots = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")];
-    let full = std::env::var_os("TOBY_FIXTURES").map(PathBuf::from);
-    match &full {
-        Some(dir) => roots.push(dir.clone()),
-        None if require_model() => panic!("TOBY_FIXTURES is not set"),
-        None => eprintln!("skipped: TOBY_FIXTURES not set, full {file} not checked"),
-    }
-    let mut out = Vec::new();
-    for root in roots {
-        let before = out.len();
-        let mut sets: Vec<PathBuf> = std::fs::read_dir(&root)
-            .map(|d| d.flatten().map(|e| e.path()).collect())
-            .unwrap_or_default();
-        sets.sort();
-        for set in sets.into_iter().filter(|s| s.join(file).exists()) {
-            let cases: HashMap<String, Value> = read_jsonl(&set.join("cases.jsonl"))
-                .into_iter()
-                .map(|c| (c["id"].to_string(), c))
-                .collect();
-            for row in read_jsonl(&set.join(file)) {
-                let case = cases
-                    .get(&row["id"].to_string())
-                    .unwrap_or_else(|| panic!("{}: no case {}", set.display(), row["id"]));
-                out.push((case.clone(), row));
-            }
-        }
-        if out.len() == before {
-            if Some(&root) == full.as_ref() && require_model() {
-                panic!("no {file} in {}", root.display());
-            }
-            eprintln!("skipped: no {file} in {}", root.display());
-        }
-    }
-    out
-}
-
-fn game_of(case: &Value) -> Game {
-    let root = case["root_fen"].as_str().unwrap_or("startpos");
-    let moves: Vec<&str> = case["moves"]
-        .as_array()
-        .map(|a| a.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
-    let setup = if root == "startpos" || root.is_empty() {
-        "startpos".to_string()
-    } else {
-        format!("fen {root}")
-    };
-    let game = Game::from_position_command(&format!("{setup} moves {}", moves.join(" ")))
-        .expect("root FEN");
-    assert_eq!(
-        game.moves().len(),
-        moves.len(),
-        "case {}: an illegal move",
-        case["id"]
-    );
-    game
-}
 
 fn base64(text: &str) -> Vec<u8> {
     const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -176,14 +102,14 @@ fn context_of(case: &Value, turn: Color) -> Context {
     }
 }
 
-/// docs/CONTRACT.md: f32 inputs computed with transcendental functions
-/// (`side`, `extra`) agree within this; everything else is identical.
+/// docs/CONTRACT.md: f32 inputs computed with transcendental functions agree
+/// within this. Only the rating RBFs need it (torch's exponential is MKL's);
+/// the side inputs, SLEEF's log1p included, are compared to the bit.
 const TRANSCENDENTAL_TOLERANCE: f64 = 1e-6;
 
-/// Compares f32 values with the reference's within the contract's tolerance;
-/// returns how many differ at all (expected 0: the port follows torch's own
-/// operations, SLEEF's log1p included).
-fn close(mine: &[f32], theirs: &Value, what: &str, id: &Value) -> usize {
+/// Compares with the reference: the first `rbf` values within the tolerance,
+/// the others to the bit. Returns how many of the first ones differ at all.
+fn compare(mine: &[f32], theirs: &Value, rbf: usize, what: &str, id: &Value) -> usize {
     let theirs: Vec<f64> = theirs
         .as_array()
         .unwrap_or_else(|| panic!("{what}, case {id}: no array"))
@@ -194,13 +120,14 @@ fn close(mine: &[f32], theirs: &Value, what: &str, id: &Value) -> usize {
     let mut inexact = 0;
     for (k, (&a, &b)) in mine.iter().zip(&theirs).enumerate() {
         let a = f64::from(a);
-        assert!(
-            (a - b).abs() <= TRANSCENDENTAL_TOLERANCE,
-            "{what}[{k}], case {id}: {a} against {b}"
-        );
-        if a != b {
+        if k >= rbf {
+            assert_eq!(a, b, "{what}[{k}], case {id}");
+        } else if a != b {
+            assert!(
+                (a - b).abs() <= TRANSCENDENTAL_TOLERANCE,
+                "{what}[{k}], case {id}: {a} against {b}"
+            );
             inexact += 1;
-            eprintln!("{what}[{k}], case {id}: {a:e} against {b:e}");
         }
     }
     inexact
@@ -248,13 +175,19 @@ fn parity_with_the_reference_encoding() {
             "Eo, case {id}, {opts} go {go}"
         );
         let child = ctx.child();
-        inexact += close(&side_inputs(&ctx), &row["side"], "side", id);
-        inexact += close(&side_inputs(&child), &row["side_child"], "side_child", id);
-        inexact += close(&ctx.inputs(), &row["extra"], "extra", id);
-        inexact += close(&child.inputs(), &row["extra_child"], "extra_child", id);
+        compare(&side_inputs(&ctx), &row["side"], 0, "side", id);
+        compare(
+            &side_inputs(&child),
+            &row["side_child"],
+            0,
+            "side_child",
+            id,
+        );
+        inexact += compare(&ctx.inputs(), &row["extra"], 24, "extra", id);
+        inexact += compare(&child.inputs(), &row["extra_child"], 24, "extra_child", id);
     }
     eprintln!(
-        "encoding parity: {} positions, {inexact} context values not bit-identical",
+        "encoding parity: {} positions, {inexact} rating RBF values one ulp off (MKL's exp)",
         rows.len()
     );
 }
@@ -526,6 +459,60 @@ fn side_inputs_columns() {
         ..ctx()
     };
     assert_eq!(side_inputs(&c)[3], 0.0);
+}
+
+#[test]
+fn nan_and_infinite_inputs_follow_torch() {
+    // NaN is unknown (isnan); beyond f32 an infinity, read as f32::MAX (nan_to_num).
+    let nan = Context {
+        base: Some(f64::NAN),
+        increment: Some(f64::NAN),
+        clock: Some(f64::NAN),
+        clock_opp: Some(60.0),
+        ..ctx()
+    };
+    assert_eq!(
+        side_inputs(&nan),
+        side_inputs(&Context {
+            clock_opp: Some(60.0),
+            ..ctx()
+        })
+    );
+    let huge = Context {
+        base: Some(600.0),
+        increment: Some(f64::INFINITY),
+        clock: Some(1e42),
+        clock_opp: Some(f64::NEG_INFINITY),
+        ..ctx()
+    };
+    let max = Context {
+        base: Some(600.0),
+        increment: Some(f64::from(f32::MAX)),
+        clock: Some(f64::from(f32::MAX)),
+        clock_opp: Some(-f64::from(f32::MAX)),
+        ..ctx()
+    };
+    let s = side_inputs(&huge);
+    assert_eq!(s, side_inputs(&max));
+    assert_eq!(s[2], f32::INFINITY, "SLEEF's log1p is infinite beyond 1e38");
+    assert_eq!(
+        (s[0], s[4], s[5]),
+        (10.0, 0.0, 20.0),
+        "known, negative clock as 0, share capped"
+    );
+
+    // The same through the options and `go` as the reference reads them.
+    let case = |go: &str| serde_json::json!({"options": {}, "go": go});
+    let c = context_of(&case("wtime nan btime 5000 winc 2000"), Color::White);
+    assert_eq!(side_inputs(&c)[0], 0.0, "a NaN clock: clocks unknown");
+    let c = context_of(&case("wtime 1e45 btime 5000"), Color::White);
+    assert_eq!(
+        side_inputs(&c)[3],
+        side_inputs(&Context {
+            clock: Some(f64::from(f32::MAX)),
+            ..c
+        })[3]
+    );
 }
 
 #[test]

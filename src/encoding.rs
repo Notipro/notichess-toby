@@ -93,7 +93,7 @@ pub struct HistoryEntry {
     pub castle: [bool; 4],
     /// File of the en passant flag (lc0's rule, see the module doc).
     pub ep: Option<u8>,
-    pub r50: u32,
+    pub r50: u64,
     pub black: bool,
     /// `PositionHistory::ComputeLastMoveRepetitions`.
     pub reps: u32,
@@ -248,7 +248,7 @@ pub fn choose_transform(p: &HistoryEntry) -> u8 {
 
 /// `leela_torch.lc0_planes`: masks of planes 0 to 108, the rule-50 counter and
 /// the transform of the last position of `hist`.
-fn lc0_masks(hist: &[HistoryEntry], fmt: u32) -> ([Bitboard; MASKS], u32, u8) {
+fn lc0_masks(hist: &[HistoryEntry], fmt: u32) -> ([Bitboard; MASKS], u64, u8) {
     let mut m = [0; MASKS];
     let Some(cur) = hist.last() else {
         return (m, 0, 0);
@@ -464,9 +464,15 @@ const SIDE_SCALE: f32 = 10.0;
 /// `encode.side_inputs` (scale 10): clock known, f(base), g(increment),
 /// f(clock), f(opponent's clock), share of the base left, cadence one-hot,
 /// venue one-hot; f(s) = log1p(max(s, 0) / 60) / ln 121, g(s) = log1p(s) /
-/// ln 61; unknown values give 0.
+/// ln 61; unknown values give 0. As torch: a value is read as f32 (beyond
+/// its range: an infinity), NaN counts as unknown (`isnan`), ±inf as
+/// ±`f32::MAX` (`nan_to_num`).
 pub fn side_inputs(c: &Context) -> [f32; 12] {
-    let g = |v: Option<f64>| v.map(|x| x as f32);
+    let g = |v: Option<f64>| {
+        v.map(|x| x as f32)
+            .filter(|x| !x.is_nan())
+            .map(|x| x.clamp(-f32::MAX, f32::MAX))
+    };
     let (base, inc, clk, clko) = (g(c.base), g(c.increment), g(c.clock), g(c.clock_opp));
     let f = |s: f32| log1p_sleef(s.max(0.0) / 60.0) / LN_121;
     let mut cols = [0.0f32; 12];

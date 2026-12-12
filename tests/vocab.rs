@@ -3,90 +3,16 @@
 //! Vocabulary: parity with the reference policy indices (`vocab.jsonl`) and
 //! hand-checked cases of `vidx`, `vocab_index`, `castle_fix`, `move_squares`.
 
+mod common;
+
+use common::{fixtures, game_of};
 use notichess_toby::board::{Color, Game, Move, PieceType};
 use notichess_toby::encoding::{encode, CANON_HECTO_ARM, FLIP, MIRROR, TRANSPOSE};
 use notichess_toby::vocab::{
     castle_fix, grid_index, king_on_e1, move_entries, move_squares, transform_square,
     transformed_squares, vocab_index, VOCAB_SIZE,
 };
-use serde_json::Value;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-
-// ---- fixtures (docs/CONTRACT.md)
-
-fn require_model() -> bool {
-    std::env::var("TOBY_REQUIRE_MODEL").as_deref() == Ok("1")
-}
-
-fn read_jsonl(path: &Path) -> Vec<Value> {
-    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    text.lines()
-        .filter(|l| !l.trim().is_empty())
-        .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{}: {e}", path.display())))
-        .collect()
-}
-
-/// `(case, row)` of `file` in every fixture set (committed subset, then
-/// `$TOBY_FIXTURES`), joined on `id` with `cases.jsonl`.
-fn fixtures(file: &str) -> Vec<(Value, Value)> {
-    let mut roots = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")];
-    let full = std::env::var_os("TOBY_FIXTURES").map(PathBuf::from);
-    match &full {
-        Some(dir) => roots.push(dir.clone()),
-        None if require_model() => panic!("TOBY_FIXTURES is not set"),
-        None => eprintln!("skipped: TOBY_FIXTURES not set, full {file} not checked"),
-    }
-    let mut out = Vec::new();
-    for root in roots {
-        let before = out.len();
-        let mut sets: Vec<PathBuf> = std::fs::read_dir(&root)
-            .map(|d| d.flatten().map(|e| e.path()).collect())
-            .unwrap_or_default();
-        sets.sort();
-        for set in sets.into_iter().filter(|s| s.join(file).exists()) {
-            let cases: HashMap<String, Value> = read_jsonl(&set.join("cases.jsonl"))
-                .into_iter()
-                .map(|c| (c["id"].to_string(), c))
-                .collect();
-            for row in read_jsonl(&set.join(file)) {
-                let case = cases
-                    .get(&row["id"].to_string())
-                    .unwrap_or_else(|| panic!("{}: no case {}", set.display(), row["id"]));
-                out.push((case.clone(), row));
-            }
-        }
-        if out.len() == before {
-            if Some(&root) == full.as_ref() && require_model() {
-                panic!("no {file} in {}", root.display());
-            }
-            eprintln!("skipped: no {file} in {}", root.display());
-        }
-    }
-    out
-}
-
-fn game_of(case: &Value) -> Game {
-    let root = case["root_fen"].as_str().unwrap_or("startpos");
-    let moves: Vec<&str> = case["moves"]
-        .as_array()
-        .map(|a| a.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
-    let setup = if root == "startpos" || root.is_empty() {
-        "startpos".to_string()
-    } else {
-        format!("fen {root}")
-    };
-    let game = Game::from_position_command(&format!("{setup} moves {}", moves.join(" ")))
-        .expect("root FEN");
-    assert_eq!(
-        game.moves().len(),
-        moves.len(),
-        "case {}: an illegal move",
-        case["id"]
-    );
-    game
-}
 
 #[test]
 fn parity_with_the_reference_vocabulary() {
@@ -232,21 +158,20 @@ fn castle_fix_reads_king_takes_rook() {
         (4, 6),
         "the head reads the king's squares"
     );
-    // A king move from e1 to g1 without castling rights is fixed too (the
-    // reference does not look at the rights).
-    let game = Game::from_position_command("fen 4k3/8/8/8/8/8/8/4K3 w - - 0 1").expect("position");
-    let enc = encode(&game, CANON_HECTO_ARM);
-    assert_eq!(enc.transform, 0);
-    let p = game.position();
-    let entries =
-        move_entries(&p.legal_moves(), p.turn(), enc.transform, &enc.planes).expect("vocabulary");
-    assert!(
-        entries.iter().all(|e| e.idx != 4 * 64 + 7),
-        "e1g1 is not a king move here"
-    );
-    // King on d1, flipped onto e1: the fix applies to the vocabulary's e1g1 / e1c1.
-    let game = Game::from_position_command("fen 4k3/8/8/8/8/8/P7/3K4 w - - 0 1").expect("position");
+    // King on d1 flipped onto e1, no castling right: the rook move e1g1 is
+    // read at lc0's king-takes-rook entry all the same, as the reference does.
+    let game = Game::from_position_command("fen k7/8/8/8/8/8/8/3KR3 w - - 0 1").expect("position");
     let enc = encode(&game, CANON_HECTO_ARM);
     assert_eq!(enc.transform, FLIP);
     assert!(king_on_e1(&enc.planes));
+    let p = game.position();
+    let legal = p.legal_moves();
+    let entries = move_entries(&legal, p.turn(), enc.transform, &enc.planes).expect("vocabulary");
+    let at = |uci: &str| entries[legal.iter().position(|x| x.uci() == uci).expect("legal")];
+    assert_eq!(at("e1g1").idx, 4 * 64 + 7);
+    assert_eq!(
+        at("e1f1").idx,
+        grid_index(4 * 64 + 5, FLIP),
+        "other moves keep their entry"
+    );
 }

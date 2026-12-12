@@ -56,7 +56,7 @@ fn parity_with_the_reference_conversions() {
         for x in file["to_fide"].as_array().into_iter().flatten() {
             assert_eq!(
                 strength(f(&x["rating"]), source(&x["source"])),
-                f(&x["E"]),
+                Ok(f(&x["E"])),
                 "strength_E {x}"
             );
             n += 1;
@@ -137,6 +137,32 @@ fn chess_com_table_branches() {
 }
 
 #[test]
+fn nan_is_an_error_not_a_panic() {
+    for p in [Platform::Fide, Platform::ChessCom, Platform::Lichess] {
+        for c in [Cadence::Blitz, Cadence::Rapid] {
+            assert_eq!(to_fide(f64::NAN, p, c), Err(RatingError::NotANumber));
+            assert_eq!(from_fide(f64::NAN, p, c), Err(RatingError::NotANumber));
+        }
+    }
+    for source in RatingSource::ALL {
+        assert_eq!(strength(f64::NAN, source), Err(RatingError::NotANumber));
+    }
+    // Infinities go through the end segments, as in the reference.
+    assert_eq!(
+        to_fide(f64::INFINITY, Platform::Lichess, Cadence::Blitz),
+        Ok(f64::INFINITY)
+    );
+    assert_eq!(
+        to_fide(f64::NEG_INFINITY, Platform::ChessCom, Cadence::Blitz),
+        Ok(f64::NEG_INFINITY)
+    );
+    assert_eq!(
+        side_ratings(u32::MAX, 1, RatingSource::LichessBlitz, Color::Black).0,
+        1660.0 - (1490.0 - 1.0)
+    );
+}
+
+#[test]
 fn from_fide_inverts_to_fide() {
     for (p, c) in [
         (Platform::Lichess, Cadence::Blitz),
@@ -162,10 +188,10 @@ fn sources_and_side_ratings() {
         assert_eq!(RatingSource::from_name(source.name()), Some(source));
     }
     assert_eq!(RatingSource::from_name("Lichess rapide"), None);
-    assert_eq!(strength(1800.0, RatingSource::Fide), 1800.0);
+    assert_eq!(strength(1800.0, RatingSource::Fide), Ok(1800.0));
     assert_eq!(
         strength(1800.0, RatingSource::LichessBlitz),
-        1760.0 + (20.0 / 35.0) * 15.0
+        Ok(1760.0 + (20.0 / 35.0) * 15.0)
     );
 
     let fide = RatingSource::Fide;

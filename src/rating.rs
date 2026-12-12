@@ -106,11 +106,16 @@ pub enum Platform {
 pub enum RatingError {
     /// Chess.com has no classical table (the reference raises).
     NoTable,
+    /// A NaN rating: the reference raises (its UCI loop catches it).
+    NotANumber,
 }
 
 impl std::fmt::Display for RatingError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("no conversion table for this platform and time control")
+        f.write_str(match self {
+            RatingError::NoTable => "no conversion table for this platform and time control",
+            RatingError::NotANumber => "the rating is not a number",
+        })
     }
 }
 
@@ -184,16 +189,36 @@ fn lin_inv(y: f64, c: &Curve) -> f64 {
     lin(y, &c.inverse())
 }
 
-/// Column of a cadence in each table.
-fn columns(platform: Platform, cadence: Cadence) -> Result<usize, RatingError> {
-    Ok(match (platform, cadence) {
-        (Platform::Fide, _) => 0,
-        (_, Cadence::Blitz) => 0,
-        (_, Cadence::Bullet) => 1,
-        (_, Cadence::Rapid) => 2,
-        (Platform::Lichess, Cadence::Classical) => 3,
-        _ => return Err(RatingError::NoTable),
+/// A rating scale: FIDE, or the column of a platform's table.
+#[derive(Clone, Copy)]
+enum Scale {
+    Fide,
+    ChessCom(usize),
+    Lichess(usize),
+}
+
+fn scale(platform: Platform, cadence: Cadence) -> Result<Scale, RatingError> {
+    let col = match cadence {
+        Cadence::Blitz => 0,
+        Cadence::Bullet => 1,
+        Cadence::Rapid => 2,
+        Cadence::Classical => 3,
+    };
+    Ok(match platform {
+        Platform::Fide => Scale::Fide,
+        Platform::ChessCom if col == 3 => return Err(RatingError::NoTable),
+        Platform::ChessCom => Scale::ChessCom(col),
+        Platform::Lichess => Scale::Lichess(col),
     })
+}
+
+/// A NaN would index the tables out of bounds (`interp`).
+fn check(x: f64) -> Result<f64, RatingError> {
+    if x.is_nan() {
+        Err(RatingError::NotANumber)
+    } else {
+        Ok(x)
+    }
 }
 
 /// `_cc_to_li`: Chess.com to Lichess through their shared USCF column.
@@ -211,14 +236,11 @@ fn li_to_cc(r: f64, col: usize) -> f64 {
     )
 }
 
-/// `toby_rating_convert.to_fide`: FIDE equivalent of a rating. Lichess: the
-/// table, one FIDE point per point below its lowest FIDE point. Chess.com:
-/// the table down to its lowest FIDE point, below through the Lichess rating.
-pub fn to_fide(rating: f64, platform: Platform, cadence: Cadence) -> Result<f64, RatingError> {
-    let col = columns(platform, cadence)?;
-    Ok(match platform {
-        Platform::Fide => rating,
-        Platform::ChessCom => {
+/// `to_fide` on a rating that is not NaN.
+fn scale_to_fide(rating: f64, scale: Scale) -> f64 {
+    match scale {
+        Scale::Fide => rating,
+        Scale::ChessCom(col) => {
             let c = fide_curve(&CC, col);
             if rating >= c.xs[0] {
                 interp(rating, &c)
@@ -226,16 +248,15 @@ pub fn to_fide(rating: f64, platform: Platform, cadence: Cadence) -> Result<f64,
                 lin(cc_to_li(rating, col), &fide_curve(&LI, col))
             }
         }
-        Platform::Lichess => lin(rating, &fide_curve(&LI, col)),
-    })
+        Scale::Lichess(col) => lin(rating, &fide_curve(&LI, col)),
+    }
 }
 
-/// `toby_rating_convert.from_fide`: the exact inverse of `to_fide`.
-pub fn from_fide(fide: f64, platform: Platform, cadence: Cadence) -> Result<f64, RatingError> {
-    let col = columns(platform, cadence)?;
-    Ok(match platform {
-        Platform::Fide => fide,
-        Platform::ChessCom => {
+/// `from_fide` on a strength that is not NaN.
+fn scale_from_fide(fide: f64, scale: Scale) -> f64 {
+    match scale {
+        Scale::Fide => fide,
+        Scale::ChessCom(col) => {
             let c = fide_curve(&CC, col);
             if fide >= c.ys[0] {
                 interp(fide, &c.inverse())
@@ -243,8 +264,20 @@ pub fn from_fide(fide: f64, platform: Platform, cadence: Cadence) -> Result<f64,
                 li_to_cc(lin_inv(fide, &fide_curve(&LI, col)), col)
             }
         }
-        Platform::Lichess => lin_inv(fide, &fide_curve(&LI, col)),
-    })
+        Scale::Lichess(col) => lin_inv(fide, &fide_curve(&LI, col)),
+    }
+}
+
+/// `toby_rating_convert.to_fide`: FIDE equivalent of a rating. Lichess: the
+/// table, one FIDE point per point below its lowest FIDE point. Chess.com:
+/// the table down to its lowest FIDE point, below through the Lichess rating.
+pub fn to_fide(rating: f64, platform: Platform, cadence: Cadence) -> Result<f64, RatingError> {
+    Ok(scale_to_fide(check(rating)?, scale(platform, cadence)?))
+}
+
+/// `toby_rating_convert.from_fide`: the exact inverse of `to_fide`.
+pub fn from_fide(fide: f64, platform: Platform, cadence: Cadence) -> Result<f64, RatingError> {
+    Ok(scale_from_fide(check(fide)?, scale(platform, cadence)?))
 }
 
 /// The UCI option Rating Source (`toby_uci.SOURCES`).
@@ -284,24 +317,23 @@ impl RatingSource {
         RatingSource::ALL.into_iter().find(|s| s.name() == name)
     }
 
-    fn scale(self) -> (Platform, Cadence) {
+    /// Its scale; every source has a table (there is no Chess.com classical).
+    fn scale(self) -> Scale {
         match self {
-            RatingSource::Fide => (Platform::Fide, Cadence::Classical),
-            RatingSource::LichessClassical => (Platform::Lichess, Cadence::Classical),
-            RatingSource::LichessRapid => (Platform::Lichess, Cadence::Rapid),
-            RatingSource::LichessBlitz => (Platform::Lichess, Cadence::Blitz),
-            RatingSource::ChessComRapid => (Platform::ChessCom, Cadence::Rapid),
-            RatingSource::ChessComBlitz => (Platform::ChessCom, Cadence::Blitz),
+            RatingSource::Fide => Scale::Fide,
+            RatingSource::LichessClassical => Scale::Lichess(3),
+            RatingSource::LichessRapid => Scale::Lichess(2),
+            RatingSource::LichessBlitz => Scale::Lichess(0),
+            RatingSource::ChessComRapid => Scale::ChessCom(2),
+            RatingSource::ChessComBlitz => Scale::ChessCom(0),
         }
     }
 }
 
 /// `toby_uci.strength_E`: FIDE-equivalent strength of a rating entered in
 /// `source`.
-pub fn strength(rating: f64, source: RatingSource) -> f64 {
-    let (platform, cadence) = source.scale();
-    // Every source has a table (no Chess.com classical source).
-    to_fide(rating, platform, cadence).unwrap_or(rating)
+pub fn strength(rating: f64, source: RatingSource) -> Result<f64, RatingError> {
+    Ok(scale_to_fide(check(rating)?, source.scale()))
 }
 
 /// `toby_uci.side_ratings` without the Maia input: the White Rating and Black
@@ -309,6 +341,10 @@ pub fn strength(rating: f64, source: RatingSource) -> f64 {
 /// the opponent's strength kept within `MAX_ELO_GAP` of E when both ratings
 /// are set. One rating set: both sides get it, None returned (Toby 2 then
 /// uses E for both); none set: both get `DEFAULT_RATING`.
+///
+/// The reference reads the options as unbounded integers (`max(0,
+/// int(float(v)))`): the caller saturates them to `u32::MAX`, which changes E
+/// only for ratings above four billion.
 pub fn side_ratings(
     white: u32,
     black: u32,
@@ -329,11 +365,12 @@ pub fn side_ratings(
         Color::White => (rw, rb),
         Color::Black => (rb, rw),
     };
-    let e = strength(f64::from(mine), source);
+    // A u32 is never NaN: the conversion cannot fail.
+    let e = scale_to_fide(f64::from(mine), source.scale());
     if !given {
         return (e, None);
     }
-    let mut eo = strength(f64::from(theirs), source);
+    let mut eo = scale_to_fide(f64::from(theirs), source.scale());
     if e - MAX_ELO_GAP > eo {
         eo = e - MAX_ELO_GAP;
     }

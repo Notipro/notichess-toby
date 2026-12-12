@@ -3,87 +3,12 @@
 //! Board: parity with python-chess on the reference fixtures (`board.jsonl`),
 //! perft, and hand-checked cases of python-chess's order, SAN and FEN.
 
+mod common;
+
+use common::{fixtures, game_of};
 use notichess_toby::board::{Color, Game, Move, Position};
 use notichess_toby::encoding::lc0_history;
 use serde_json::{json, Value};
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-
-// ---- fixtures (docs/CONTRACT.md)
-
-fn require_model() -> bool {
-    std::env::var("TOBY_REQUIRE_MODEL").as_deref() == Ok("1")
-}
-
-fn read_jsonl(path: &Path) -> Vec<Value> {
-    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    text.lines()
-        .filter(|l| !l.trim().is_empty())
-        .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{}: {e}", path.display())))
-        .collect()
-}
-
-/// `(case, row)` of `file` in every fixture set (committed subset, then
-/// `$TOBY_FIXTURES`), joined on `id` with `cases.jsonl`.
-fn fixtures(file: &str) -> Vec<(Value, Value)> {
-    let mut roots = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")];
-    let full = std::env::var_os("TOBY_FIXTURES").map(PathBuf::from);
-    match &full {
-        Some(dir) => roots.push(dir.clone()),
-        None if require_model() => panic!("TOBY_FIXTURES is not set"),
-        None => eprintln!("skipped: TOBY_FIXTURES not set, full {file} not checked"),
-    }
-    let mut out = Vec::new();
-    for root in roots {
-        let before = out.len();
-        let mut sets: Vec<PathBuf> = std::fs::read_dir(&root)
-            .map(|d| d.flatten().map(|e| e.path()).collect())
-            .unwrap_or_default();
-        sets.sort();
-        for set in sets.into_iter().filter(|s| s.join(file).exists()) {
-            let cases: HashMap<String, Value> = read_jsonl(&set.join("cases.jsonl"))
-                .into_iter()
-                .map(|c| (c["id"].to_string(), c))
-                .collect();
-            for row in read_jsonl(&set.join(file)) {
-                let case = cases
-                    .get(&row["id"].to_string())
-                    .unwrap_or_else(|| panic!("{}: no case {}", set.display(), row["id"]));
-                out.push((case.clone(), row));
-            }
-        }
-        if out.len() == before {
-            if Some(&root) == full.as_ref() && require_model() {
-                panic!("no {file} in {}", root.display());
-            }
-            eprintln!("skipped: no {file} in {}", root.display());
-        }
-    }
-    out
-}
-
-/// The game of a case: root FEN (or `startpos`) and UCI moves, all legal.
-fn game_of(case: &Value) -> Game {
-    let root = case["root_fen"].as_str().unwrap_or("startpos");
-    let moves: Vec<&str> = case["moves"]
-        .as_array()
-        .map(|a| a.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
-    let setup = if root == "startpos" || root.is_empty() {
-        "startpos".to_string()
-    } else {
-        format!("fen {root}")
-    };
-    let game = Game::from_position_command(&format!("{setup} moves {}", moves.join(" ")))
-        .expect("root FEN");
-    assert_eq!(
-        game.moves().len(),
-        moves.len(),
-        "case {}: an illegal move",
-        case["id"]
-    );
-    game
-}
 
 /// `golden.board_record` computed by the port.
 fn board_record(game: &Game) -> Value {
@@ -107,7 +32,7 @@ fn board_record(game: &Game) -> Value {
         "san": legal.iter().map(|&m| p.san(m)).collect::<Vec<_>>(),
         "halfmove": p.halfmove_clock(),
         "fullmove": p.fullmove_number(),
-        "ply": 2 * (p.fullmove_number() - 1) + u32::from(p.turn() == Color::Black),
+        "ply": 2 * (p.fullmove_number() - 1) + u64::from(p.turn() == Color::Black),
         "check": p.is_check(),
         "checkmate": p.is_checkmate(),
         "stalemate": p.is_stalemate(),
@@ -321,6 +246,15 @@ fn fen_matches_python_chess() {
         pos("8/8/8/8/8/8/8/K6k b - - 3 0").fen(),
         "8/8/8/8/8/8/8/K6k b - - 3 1"
     );
+    // Counters up to i64::MAX (the reference's torch.tensor), counted on past it.
+    let mut big = pos("8/8/8/8/8/8/8/K6k b - - 9223372036854775807 9223372036854775807");
+    let h1h2 = mv(&big, "h1h2");
+    big.push(h1h2);
+    assert_eq!(
+        big.fen(),
+        "8/8/8/8/8/8/7k/K7 w - - 9223372036854775808 9223372036854775808"
+    );
+    assert!(Position::from_fen("8/8/8/8/8/8/8/K6k b - - 9223372036854775808 1").is_err());
     assert_eq!(
         pos("Q~7/8/8/8/8/8/8/K6k w - - 0 1").fen(),
         "Q7/8/8/8/8/8/8/K6k w - - 0 1"
