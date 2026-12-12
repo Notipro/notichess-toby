@@ -18,8 +18,7 @@
 //!    children's W/D/L of the provisional distribution run meanwhile, on a
 //!    thread of their own that a stopped search does not wait for.
 //! 4. Values: pass 1's, pass 2's on the candidates; B's heads on them, the
-//!    blunder penalty (classical), the children's W/D/L with Y60 (classical),
-//!    bounded by `CHILDREN_TIMEOUT` (`T2_EVAL_TIMEOUT`).
+//!    blunder penalty (classical), the children's W/D/L with Y60 (classical).
 //!
 //! Not ported:
 //! - Settings of other products or modules: Maia candidates, the Leela head
@@ -29,6 +28,9 @@
 //!   `TOBY2_SPEC3_FREE`, `TOBY2_SPEC3_MIN_CORES`, `TOBY2_SF_THREADS`,
 //!   `TOBY2_CHILD_PREFETCH`, `TOBY2_CHILD_THREADS`, ...): their defaults are
 //!   constants here.
+//! - The 30 s bound of the per-move W/D/L (`T2_EVAL_TIMEOUT`, against a
+//!   blocked batch): `stop`, and so the timer, end the child batches here
+//!   between two batches, where the reference lets them finish.
 //! - The second engine's lock (`_SPEC["busy"]`, shared with review batches): a
 //!   speculation the candidates did not use is cancelled at once here, where
 //!   the reference lets it run and skips the next search's speculation while
@@ -96,9 +98,6 @@ pub const CHILD_MASS: f64 = 0.99;
 pub const CHILD_MIN: usize = 3;
 /// Children per body pass (`CHILD_BATCH`).
 pub const CHILD_BATCH: usize = 32;
-/// Longest wait for the per-move W/D/L after the heads (`T2_EVAL_TIMEOUT`),
-/// checked between two batches.
-pub const CHILDREN_TIMEOUT: Duration = Duration::from_secs(30);
 /// Free cores, besides B's threads and two engines, for the third engine (`T2_SPEC3_FREE`).
 pub const SPEC3_FREE_CORES: usize = 16;
 /// Deepening: weight of the next position's line (`nn/deepening_params.json`, `w`).
@@ -194,8 +193,6 @@ pub enum SearchError {
     },
     /// `stop` came while the children ran.
     Stopped,
-    /// The children took longer than `CHILDREN_TIMEOUT`.
-    ChildrenTimeout,
 }
 
 impl fmt::Display for SearchError {
@@ -212,11 +209,6 @@ impl fmt::Display for SearchError {
                 write!(f, "network: {got} move logits for {legal} legal moves")
             }
             SearchError::Stopped => write!(f, "stopped"),
-            SearchError::ChildrenTimeout => write!(
-                f,
-                "the child batch did not finish within {:.0} s",
-                CHILDREN_TIMEOUT.as_secs_f64()
-            ),
         }
     }
 }
@@ -1359,7 +1351,7 @@ fn spawn_prefetch(
                 let (lp, _) = heads(&net, &tokens, &enc, &fr, &summ)?;
                 let extra_moves: Vec<&str> = best_valued(&base).into_iter().collect();
                 let moves = child_set(&enc.uci, &lp, &extra_moves);
-                children_wdl(&net, &game, &moves, &ctx.child(), &[], &stop, None)
+                children_wdl(&net, &game, &moves, &ctx.child(), &[], &stop)
             };
             let (got, error) = match run() {
                 Ok(got) => (got, None),
@@ -1379,7 +1371,7 @@ fn spawn_prefetch(
 
 /// `Toby2Net.child_wdl` on the moves of `moves` that neither end the game
 /// nor are in `have`: (W, D, L) of the root mover, batches of `CHILD_BATCH`.
-/// `stop` and `deadline` are read before each batch.
+/// `stop` is read before each batch.
 fn children_wdl(
     net: &Net,
     game: &Game,
@@ -1387,7 +1379,6 @@ fn children_wdl(
     ctx_child: &Context,
     have: &[(String, [f64; 3])],
     stop: &AtomicBool,
-    deadline: Option<Instant>,
 ) -> Result<Vec<(String, [f64; 3])>, SearchError> {
     let position = game.position();
     let legal = position.legal_moves();
@@ -1405,9 +1396,6 @@ fn children_wdl(
     for part in todo.chunks(CHILD_BATCH) {
         if stop.load(Ordering::SeqCst) {
             return Err(SearchError::Stopped);
-        }
-        if deadline.is_some_and(|d| Instant::now() >= d) {
-            return Err(SearchError::ChildrenTimeout);
         }
         let n = part.len();
         let mut planes = Vec::with_capacity(n * encoding::PLANES * 64);
@@ -1697,8 +1685,8 @@ impl Searcher {
     }
 
     /// `T2Children.finish` on the final distribution: the prefetch's moves,
-    /// the others computed now, all within `CHILDREN_TIMEOUT`. `tm` gets the
-    /// wait for the prefetch and the prefetch's own duration.
+    /// the others computed now; `stop` ends them between two batches. `tm`
+    /// gets the wait for the prefetch and the prefetch's own duration.
     fn finish_children(
         &self,
         game: &Game,
@@ -1708,35 +1696,22 @@ impl Searcher {
         stop: &AtomicBool,
         tm: &mut Vec<(&'static str, f64)>,
     ) -> Result<Children, SearchError> {
-        let deadline = Instant::now() + CHILDREN_TIMEOUT;
         let values = ans
             .values
             .as_ref()
             .ok_or_else(|| SearchError::MissingValues(Vec::new()))?;
         let tw = Instant::now();
-        let pre = match prefetch {
+        // The prefetch reads `stop` between its batches: the wait ends with it.
+        let pre = match prefetch.map(|rx| rx.recv()) {
             None => Prefetch::none(None),
-            Some(rx) => match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-                Ok(p) => p,
-                Err(RecvTimeoutError::Timeout) => return Err(SearchError::ChildrenTimeout),
-                // The thread ended without its answer (a panic): every move is computed now.
-                Err(RecvTimeoutError::Disconnected) => {
-                    Prefetch::none(Some(SearchError::Thread.to_string()))
-                }
-            },
+            Some(Ok(p)) => p,
+            // The thread ended without its answer (a panic): every move is computed now.
+            Some(Err(_)) => Prefetch::none(Some(SearchError::Thread.to_string())),
         };
         tm.push(("children_wait", secs(tw)));
         tm.push(("children_prefetch", pre.seconds));
         let moves = final_child_moves(&ans.legal, &ans.logp, values);
-        let after = children_wdl(
-            &self.net,
-            game,
-            &moves,
-            &ctx.child(),
-            &pre.got,
-            stop,
-            Some(deadline),
-        )?;
+        let after = children_wdl(&self.net, game, &moves, &ctx.child(), &pre.got, stop)?;
         let position = game.position();
         let legal = position.legal_moves();
         let mut raw = Vec::with_capacity(moves.len());
