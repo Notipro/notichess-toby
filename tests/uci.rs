@@ -55,11 +55,16 @@ impl Session {
                 }
             }
         });
-        Session {
+        let mut session = Session {
             child,
             stdin,
             lines,
+        };
+        // The server is shared: two threads for the network, not the machine's size.
+        if env.iter().any(|(k, _)| *k == "TOBY_MODELS") {
+            session.send("setoption name Network Threads value 2");
         }
+        session
     }
 
     fn send_raw(&mut self, bytes: &[u8]) {
