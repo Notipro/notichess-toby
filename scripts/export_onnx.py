@@ -28,6 +28,7 @@ import hashlib
 import json
 import os
 import random
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -177,6 +178,9 @@ def main():
         raise SystemExit(f"{level_pt}: sha256 differs from {LEVEL_SHA256}")
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
+    stage = out / ".export-tmp"   # moved into out only once every check passed
+    shutil.rmtree(stage, ignore_errors=True)
+    stage.mkdir()
 
     sys.path.insert(0, a.toby_src)
     import chess
@@ -233,7 +237,7 @@ def main():
         xs = torch.cat([body_m(P[i:i + 1], X[i:i + 1]) for i in range(len(boards))], 0)   # batch 1, as the engine
     xs = xs.clone()   # a normal tensor again (inference tensors cannot be traced)
     stem = weights.stem
-    files = {"body": out / f"{stem}.body.onnx", "policy": out / f"{stem}.policy.onnx", "value": out / f"{stem}.value.onnx"}
+    files = {"body": stage / f"{stem}.body.onnx", "policy": stage / f"{stem}.policy.onnx", "value": stage / f"{stem}.value.onnx"}
     checks = Checks()
 
     # ---- body
@@ -333,15 +337,18 @@ def main():
 
     level = None
     if not a.skip_level:
-        level = export_level(a, net, n, boards, encs, checks, out, threads)
+        level = export_level(a, net, n, boards, encs, checks, stage, threads)
     checks.report()
     meta["onnx"]["checks"] = {k: v for k, v in checks.res.items() if not k.startswith("level.")}
     meta["onnx"]["checks_info"] = checks.info
     meta["onnx"]["check_bounds"] = {k: v for k, v in checks.bound.items() if not k.startswith("level.")}
-    (out / f"{stem}.meta.json").write_text(json.dumps(meta, indent=1, default=str) + "\n")
+    (stage / f"{stem}.meta.json").write_text(json.dumps(meta, indent=1, default=str) + "\n")
     if level is not None:
         level["onnx"]["checks"] = {k: v for k, v in checks.res.items() if k.startswith("level.")}
-        (out / "toby2_level.meta.json").write_text(json.dumps(level, indent=1, default=str) + "\n")
+        (stage / "toby2_level.meta.json").write_text(json.dumps(level, indent=1, default=str) + "\n")
+    for f in sorted(stage.iterdir()):   # graphs, their .sha256 and the meta files, all checked
+        f.replace(out / f.name)
+    stage.rmdir()
     print(f"done in {time.time() - t_start:.0f}s", flush=True)
 
 

@@ -127,19 +127,41 @@ fn replays_reference_transcripts() {
     let mut checked = 0;
     for file in files {
         let text = std::fs::read_to_string(&file).expect("readable fixture");
-        // One Protocol per reference engine, its searches in `seq` order.
+        // One Protocol per reference engine process, its searches in `seq` order.
+        // The reference runs several jobs at once: each has its own `main`,
+        // `spec`, `level`... engines, told apart by `process`.
         let mut engines: BTreeMap<String, Vec<Value>> = BTreeMap::new();
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
             let rec: Value = serde_json::from_str(line).expect("valid JSON line");
-            engines
-                .entry(rec["engine"].as_str().unwrap_or("main").to_string())
-                .or_default()
-                .push(rec);
+            let key = format!(
+                "{}/{}",
+                rec["process"].as_str().unwrap_or(""),
+                rec["engine"].as_str().unwrap_or("main")
+            );
+            engines.entry(key).or_default().push(rec);
         }
+        // The committed subset keeps only some cases, so an engine's searches
+        // have gaps there: after a gap the engine's state (MultiPV, game) is
+        // unknown, the planner is brought back in step by planning the search
+        // without comparing its commands (values are still compared). The
+        // full sets have no gap.
+        // The subset lives in tests/fixtures (committed) and in the `ci`
+        // directory of a full reference run.
+        let subset = file
+            .components()
+            .any(|c| c.as_os_str() == "tests" || c.as_os_str() == "ci");
+        let mut gaps = 0;
         for (engine, mut recs) in engines {
             recs.sort_by_key(|r| r["seq"].as_u64().unwrap_or(0));
             let mut proto = fresh_protocol();
+            let mut previous: Option<u64> = None;
             for rec in recs {
+                let seq = rec["seq"].as_u64().expect("seq");
+                let in_step = seq == 0 || previous == Some(seq - 1);
+                previous = Some(seq);
+                if !in_step {
+                    gaps += 1;
+                }
                 let id = format!("{} {engine} #{}", rec["id"], rec["seq"]);
                 let sent = str_list(&rec["sent"]);
                 let received = str_list(&rec["received"]);
@@ -158,20 +180,36 @@ fn replays_reference_transcripts() {
                 let recorded: Vec<String> = sent.iter().filter(|l| *l != "uci").cloned().collect();
                 if rec["pass"].as_i64() == Some(1) {
                     expect.extend(proto.plan_pass1(&fen, nodes, n).expect("plan").lines());
-                    assert_eq!(expect, recorded, "pass 1 commands of {id}");
+                    if in_step {
+                        assert_eq!(expect, recorded, "pass 1 commands of {id}");
+                    }
                     let got = parse_pass1(received.iter().map(String::as_str), n, nodes)
                         .map(|r| r.values);
                     assert_eq!(got, want, "pass 1 values of {id}");
                 } else {
                     let moves = str_list(&rec["searchmoves"]);
                     expect.extend(proto.plan_pass2(&fen, nodes, &moves).expect("plan").lines());
-                    assert_eq!(expect, recorded, "pass 2 commands of {id}");
+                    if in_step {
+                        assert_eq!(expect, recorded, "pass 2 commands of {id}");
+                    }
                     let got = parse_pass2(received.iter().map(String::as_str));
-                    assert_eq!(Some(got), want, "pass 2 values of {id}");
+                    // A speculative search the reference did not use (its
+                    // moves were not the final candidates) was dropped
+                    // there: no values to compare, and none reach the output.
+                    let dropped = rec["used"].as_bool() == Some(false) && want.is_none();
+                    if !dropped {
+                        assert_eq!(Some(got), want, "pass 2 values of {id}");
+                    }
                 }
                 checked += 1;
             }
         }
+        assert!(
+            subset || gaps == 0,
+            "{gaps} gaps in the searches of an engine in {}",
+            file.display()
+        );
+        eprintln!("{}: {gaps} gaps", file.display());
     }
     eprintln!("replayed {checked} transcripts");
 }
