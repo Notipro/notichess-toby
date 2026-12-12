@@ -529,12 +529,12 @@ pub fn log1p_sleef(d: f32) -> f32 {
     if tiny {
         e -= 64;
     }
-    let s = df_mul_df((0.693_147_2, -1.904_654_2e-9), e as f32);
+    // SLEEF's literals, written as the f32 values they round to: ln 2 as
+    // 0.69314718246459960938 - 1.904654323148236017e-9, then the polynomial
+    // 0.3027294874, 0.3996108174, 0.6666694880.
+    let s = df_mul_df((std::f32::consts::LN_2, -1.904_654_2e-9), e as f32);
     let x = df_div((m, 0.0), df_add_ff(2.0, m));
     let x2 = x.0 * x.0;
-    // SLEEF's literals 0.3027294874, 0.3996108174, 0.6666694880, ln 2 as
-    // 0.69314718246459960938 - 1.904654323148236017e-9, written as the f32
-    // values they round to.
     let mut t = 0.302_729_5f32;
     t = t.mul_add(x2, 0.399_610_82);
     t = t.mul_add(x2, 0.666_669_5);

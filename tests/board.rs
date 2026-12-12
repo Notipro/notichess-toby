@@ -290,7 +290,11 @@ fn san_matches_python_chess() {
     assert_eq!(san("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1", "e1a1"), "O-O-O");
     assert_eq!(san("r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1", "e8c8"), "O-O-O");
     // Pawns: captures, promotions, en passant.
-    assert_eq!(san("n7/1P6/8/8/8/8/6k1/K7 w - - 0 1", "b7a8q"), "bxa8=Q");
+    assert_eq!(
+        san("n7/1P6/8/8/8/8/6k1/K7 w - - 0 1", "b7a8q"),
+        "bxa8=Q+",
+        "the queen sees g2"
+    );
     assert_eq!(san("n7/1P6/8/8/8/8/6k1/K7 w - - 0 1", "b7b8n"), "b8=N");
     assert_eq!(san("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1", "e5d6"), "exd6");
     assert_eq!(san("4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1", "e4d5"), "exd5");

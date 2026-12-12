@@ -838,14 +838,14 @@ impl Position {
                 || self.attacked_for_king(king_path | king, occupied ^ king)
                 || self.attacked_for_king(king_to, occupied ^ king ^ rook ^ rook_to))
             {
-                out.push(self.from_chess960(Move::new(msb(king), candidate, None)));
+                out.push(self.castling_to_standard(Move::new(msb(king), candidate, None)));
             }
         }
     }
 
     /// python-chess `_from_chess960` in standard chess: king takes own rook
     /// from e1 / e8 becomes the king's two-square move.
-    fn from_chess960(&self, m: Move) -> Move {
+    fn castling_to_standard(&self, m: Move) -> Move {
         if m.promotion.is_none() {
             for (king, (rook_h, to_h), (rook_a, to_a)) in
                 [(E1, (7, 6), (0, 2)), (E8, (63, 62), (56, 58))]
@@ -866,7 +866,7 @@ impl Position {
 
     /// python-chess `_to_chess960`: the king's two-square move from e1 / e8
     /// becomes king takes rook (and loses any promotion letter).
-    fn to_chess960(&self, m: Move) -> Move {
+    fn castling_to_rook(&self, m: Move) -> Move {
         for (king, (to_h, rook_h), (to_a, rook_a)) in
             [(E1, (6, 7), (2, 0)), (E8, (62, 63), (58, 56))]
         {
@@ -1065,7 +1065,7 @@ impl Position {
         if m.is_null() {
             return Ok(m);
         }
-        let m = self.from_chess960(self.to_chess960(m));
+        let m = self.castling_to_standard(self.castling_to_rook(m));
         if !self.is_legal(m) {
             return Err(BoardError::IllegalMove(uci.to_string()));
         }
@@ -1080,7 +1080,7 @@ impl Position {
     /// python-chess `push` without the move stack. The move must be legal (or
     /// null); it is not checked.
     pub fn push(&mut self, m: Move) {
-        let m = self.to_chess960(m);
+        let m = self.castling_to_rook(m);
         let ep_square = self.ep_square.take();
         self.halfmove_clock += 1;
         if self.turn == Color::Black {
@@ -1392,7 +1392,7 @@ impl Game {
     pub fn push(&mut self, m: Move) {
         let before = self.position();
         // python-chess stacks the move written as the king's two-square move.
-        let stacked = before.from_chess960(before.to_chess960(m));
+        let stacked = before.castling_to_standard(before.castling_to_rook(m));
         let mut next = before.clone();
         next.push(m);
         self.moves.push(stacked);
