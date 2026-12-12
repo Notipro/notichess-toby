@@ -64,7 +64,12 @@ TorchScript exporter (`dynamo=False`). Names of inputs and outputs are fixed:
   source `.pt`.
 - The export script checks each graph against the PyTorch module on probe
   inputs, batch 1 and batch 32, and fails above 1e-4 absolute; it prints the
-  measured maximum.
+  measured maximum. The body's raw tokens are the exception: the summation
+  order alone moves them by about 1e-3 (PyTorch at batch 32 against PyTorch at
+  batch 1), so their bound is twice that variation, measured in the same run,
+  and the body is held to the network tolerances below through the policy
+  graph (body then heads in onnxruntime against PyTorch). The maxima and the
+  bounds are in the meta files.
 - The level model (`nets/toby2_level.pt` of the reference, sha256
   `6e83ce50c7d688847f5ad8be5c855c2638b6b678004b617ec70e8a639bb7f6ce`,
   `toby2net/levelgen.py`, form `bilinear`) becomes one graph for one position,
