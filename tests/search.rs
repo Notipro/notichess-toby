@@ -784,6 +784,15 @@ const TIE: f64 = 2.0 * PROB_TOL;
 /// Two (W - L) views closer than this are a tie: W and L each within
 /// `WDL_TOL` of the reference, on both sides.
 const VIEW_TIE: f64 = 4.0 * WDL_TOL;
+/// The quantities compared end to end and their tolerances.
+const GAPS: [(&str, f64); 6] = [
+    ("probabilities", PROB_TOL),
+    ("log-probabilities above 1e-6", LOG_TOL),
+    ("W/D/L", WDL_TOL),
+    ("children W/D/L", WDL_TOL),
+    ("position W/D/L", WDL_TOL),
+    ("deepened (W - L, D)", VIEW_TIE),
+];
 
 #[derive(Default)]
 struct Stats {
@@ -795,13 +804,9 @@ struct Stats {
     lines_missing: usize,
     path_diff: usize,
     deepened: usize,
-    /// Largest gaps where both searches had the same inputs.
-    max_prob: f64,
-    max_log: f64,
-    max_wdl: f64,
-    max_child: f64,
-    max_position: f64,
-    max_deepened: f64,
+    /// Largest gap of each quantity of `GAPS` where both searches had the
+    /// same inputs, and where.
+    gaps: Vec<(&'static str, f64, String)>,
     /// Seconds per step of our searches (dump `timings`) and per case.
     timings: Vec<(String, Vec<f64>)>,
     case_seconds: Vec<f64>,
@@ -813,6 +818,17 @@ impl Stats {
         match why {
             Some(w) => self.explained.push(format!("{what}: {w}")),
             None => self.unexplained.push(what),
+        }
+    }
+
+    fn gap(&mut self, what: &'static str, v: f64, at: &str) {
+        match self.gaps.iter_mut().find(|(w, _, _)| *w == what) {
+            Some(g) if v <= g.1 => {}
+            Some(g) => {
+                g.1 = v;
+                g.2 = at.to_string();
+            }
+            None => self.gaps.push((what, v, at.to_string())),
         }
     }
 
@@ -851,10 +867,11 @@ fn candidates_tie(ours: &[String], theirs: &[String], masked: &[(String, f64)]) 
     (gap <= TIE).then(|| format!("B's masked probabilities within {gap:.2e}"))
 }
 
-/// The children lists differ: a tie when each move of the difference has
-/// another one within `TIE` of its probability (their order), or the
-/// probability above it within the total gap of the probabilities of
-/// `CHILD_MASS` (where the list stops).
+/// The children lists differ: a tie when the same moves come in another
+/// order, each rank's two moves within `TIE` in probability; or when each
+/// move of the difference has another one within `TIE` of its probability
+/// (their order), or the probability above it within the total gap of the
+/// probabilities of `CHILD_MASS` (where the list stops).
 fn child_set_tie(
     legal: &[String],
     ours: &[f32],
@@ -871,12 +888,21 @@ fn child_set_tie(
         .filter(|u| !want.contains(u))
         .chain(want.iter().filter(|u| !got.contains(u)))
         .collect();
+    if diff.is_empty() {
+        let order = got
+            .iter()
+            .zip(want)
+            .map(|(a, b)| (prob(a) - prob(b)).abs())
+            .fold(0.0, f64::max);
+        return (order <= TIE).then(|| format!("same moves, ranks tied within {order:.2e}"));
+    }
     let tied = |u: &str| {
         diff.iter()
             .any(|v| v.as_str() != u && (prob(u) - prob(v)).abs() <= TIE)
             || (above(u) - search::CHILD_MASS).abs() <= mass_gap
     };
-    (!diff.is_empty() && diff.iter().all(|u| tied(u)))
+    diff.iter()
+        .all(|u| tied(u))
         .then(|| format!("probabilities tied, total gap {mass_gap:.2e}"))
 }
 
@@ -946,14 +972,15 @@ fn compare_search(
             ((pg - pw).abs() <= TIE).then(|| format!("reference probabilities {pg:.6} {pw:.6}"));
         st.record(why, format!("{at}: best move {gb} / {wb}"));
     }
-    for (g, w) in gl.iter().zip(&wl) {
+    for ((u, g), w) in legal.iter().zip(&gl).zip(&wl) {
         let (g, w) = (f64::from(*g), f64::from(*w));
-        st.max_prob = st.max_prob.max((g.exp() - w.exp()).abs());
+        let here = || format!("{at} {u} (reference p {:.3e})", w.exp());
+        st.gap("probabilities", (g.exp() - w.exp()).abs(), &here());
         if w.exp() > LOG_FLOOR {
-            st.max_log = st.max_log.max((g - w).abs());
+            st.gap("log-probabilities above 1e-6", (g - w).abs(), &here());
         }
     }
-    st.max_wdl = st.max_wdl.max(max_gap(&fs(&got["wdl"]), &fs(&want["wdl"])));
+    st.gap("W/D/L", max_gap(&fs(&got["wdl"]), &fs(&want["wdl"])), at);
     match (got.get("evals2"), want.get("evals2")) {
         (Some(g), Some(w)) => {
             let (gm, wm) = (strs(&g["moves"]), strs(&w["moves"]));
@@ -963,14 +990,11 @@ fn compare_search(
                 return;
             }
             for u in &wm {
-                st.max_child = st.max_child.max(max_gap(
-                    &fs(&g["wdl"][u.as_str()]),
-                    &fs(&w["wdl"][u.as_str()]),
-                ));
+                let gap = max_gap(&fs(&g["wdl"][u.as_str()]), &fs(&w["wdl"][u.as_str()]));
+                st.gap("children W/D/L", gap, &format!("{at} {u}"));
             }
-            st.max_position = st
-                .max_position
-                .max(max_gap(&fs(&g["position"]), &fs(&w["position"])));
+            let gap = max_gap(&fs(&g["position"]), &fs(&w["position"]));
+            st.gap("position W/D/L", gap, at);
         }
         (None, None) => {}
         (g, w) => st.unexplained.push(format!(
@@ -1030,14 +1054,12 @@ fn compare_deepened(at: &str, got: &Value, want: &Value, st: &mut Stats, explain
     }
     for u in strs(&want["listed"]) {
         if let Some(w) = want["upd"].get(u.as_str()) {
-            st.max_deepened = st
-                .max_deepened
-                .max(max_gap(&fs(&got["upd"][u.as_str()]), &fs(w)));
+            let gap = max_gap(&fs(&got["upd"][u.as_str()]), &fs(w));
+            st.gap("deepened (W - L, D)", gap, &format!("{at} {u}"));
         }
     }
-    st.max_deepened = st
-        .max_deepened
-        .max(max_gap(&fs(&got["position"]), &fs(&want["position"])));
+    let gap = max_gap(&fs(&got["position"]), &fs(&want["position"]));
+    st.gap("deepened (W - L, D)", gap, at);
 }
 
 /// A dump line's kind and position: the root search, a nested search, or
@@ -1059,8 +1081,9 @@ fn mean_max(v: &[f64]) -> (f64, f64) {
 }
 
 /// The whole search, network B and Stockfish, against the reference's dump
-/// lines. `TOBY_E2E_EVERY=k`: one case in k (ids in order); `TOBY_E2E_LIMIT`:
-/// at most that many cases.
+/// lines. `TOBY_E2E_PREFIX`: the cases whose id starts with it;
+/// `TOBY_E2E_EVERY=k`: one case in k (ids in order); `TOBY_E2E_LIMIT`: at most
+/// that many cases.
 #[test]
 fn end_to_end() {
     let require = std::env::var("TOBY_REQUIRE_MODEL").as_deref() == Ok("1");
@@ -1081,7 +1104,8 @@ fn end_to_end() {
     let dumps = by_id("dump.jsonl");
     let every = env_number("TOBY_E2E_EVERY").unwrap_or(1).max(1);
     let limit = env_number("TOBY_E2E_LIMIT").unwrap_or(usize::MAX);
-    let mut ids: Vec<&String> = dumps.keys().collect();
+    let prefix = std::env::var("TOBY_E2E_PREFIX").unwrap_or_default();
+    let mut ids: Vec<&String> = dumps.keys().filter(|k| k.starts_with(&prefix)).collect();
     ids.sort();
     let ids: Vec<&String> = ids.into_iter().step_by(every).take(limit).collect();
     // The reference's label (network file, runtime) starts every path line.
@@ -1202,11 +1226,12 @@ fn end_to_end() {
             v.len()
         );
     }
+    for (what, gap, at) in &st.gaps {
+        eprintln!("largest gap, {what}: {gap:e} at {at}");
+    }
     eprintln!(
         "end to end: {} searches, {} the same ({:.2} %), {} explained differences, {} not; \
-         lines missing or extra {}; paths differing {}; deepened blocks {}; largest gaps: \
-         probabilities {:e}, log-probabilities {:e}, W/D/L {:e}, children W/D/L {:e}, \
-         position {:e}, deepened {:e}",
+         lines missing or extra {}; paths differing {}; deepened blocks {}",
         st.searches,
         st.same,
         100.0 * st.same as f64 / st.searches.max(1) as f64,
@@ -1214,13 +1239,7 @@ fn end_to_end() {
         st.unexplained.len(),
         st.lines_missing,
         st.path_diff,
-        st.deepened,
-        st.max_prob,
-        st.max_log,
-        st.max_wdl,
-        st.max_child,
-        st.max_position,
-        st.max_deepened
+        st.deepened
     );
     assert!(st.searches > 0, "no search compared");
     assert!(
@@ -1230,15 +1249,13 @@ fn end_to_end() {
     );
     assert_eq!(st.lines_missing, 0, "dump lines missing or extra");
     assert_eq!(st.path_diff, 0, "path lines differ");
-    for (what, gap, tol) in [
-        ("probabilities", st.max_prob, PROB_TOL),
-        ("log-probabilities", st.max_log, LOG_TOL),
-        ("W/D/L", st.max_wdl, WDL_TOL),
-        ("children W/D/L", st.max_child, WDL_TOL),
-        ("position W/D/L", st.max_position, WDL_TOL),
-        ("deepened W/D/L", st.max_deepened, VIEW_TIE),
-    ] {
-        assert!(gap <= tol, "end to end: {what} {gap:e} above {tol:e}");
+    for (what, tol) in GAPS {
+        if let Some((_, gap, at)) = st.gaps.iter().find(|(w, _, _)| *w == what) {
+            assert!(
+                *gap <= tol,
+                "end to end: {what} {gap:e} above {tol:e} at {at}"
+            );
+        }
     }
     assert!(
         st.same as f64 >= SAME_SHARE * st.searches as f64,
