@@ -68,6 +68,32 @@ TorchScript exporter (`dynamo=False`). Names of inputs and outputs are fixed:
 - The level model (`toby2_level.pt`) is converted the same way; its files and
   inputs are added here by lot 1b.
 
+### `src/net.rs` API (lot 3 writes it, lots 5 and 7 use it)
+
+```rust
+pub enum Device { Cpu, Metal, Cuda }
+pub struct NetMeta { /* fields of toby2_b.meta.json: lc0_input_format, option, vpath, freeze, E, ... */ }
+pub struct Tokens { /* body output, [batch, 64, E], opaque */ }
+pub struct PolicyOut { pub logits: Vec<f32>, pub wdl: [f32; 3] }
+
+impl Net {
+    /// Reads the three graphs and the meta from `dir`, checks their sha256.
+    pub fn load(dir: &Path, device: Device, threads: usize) -> Result<Net, NetError>;
+    pub fn meta(&self) -> &NetMeta;
+    /// `planes`: batch * 112 * 64, `extra`: batch * 36.
+    pub fn body(&self, planes: &[f32], extra: &[f32], batch: usize) -> Result<Tokens, NetError>;
+    /// Heads of position `index` of `tokens`; `fr`: idx.len() * 31.
+    pub fn policy(&self, tokens: &Tokens, index: usize, idx: &[i64], sqf: &[i64],
+                  sqt: &[i64], fr: &[f32], summ: &[f32; 6]) -> Result<PolicyOut, NetError>;
+    /// Value head on every position of `tokens`; `summ`: batch * 6.
+    pub fn value(&self, tokens: &Tokens, summ: &[f32]) -> Result<Vec<[f32; 3]>, NetError>;
+}
+```
+
+`Net` is `Send + Sync`: the search runs the body on one thread while
+Stockfish runs on another. Outputs are exactly the graph outputs (same order
+as the reference `heads`); everything around them is the caller's.
+
 ## Reference fixtures (`scripts/golden.py` to the tests)
 
 Full sets in `$TOBY_FIXTURES` on the server and in `fixtures/` (ignored by
