@@ -10,7 +10,7 @@
 use std::fmt;
 use std::fs::File;
 use std::io::{ErrorKind, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -19,12 +19,11 @@ use tract_onnx::prelude::*;
 
 use crate::encoding::{CONTEXT, PLANES};
 
-// The GPU runtimes register themselves with tract when their crate is linked
-// (inventory) and nothing else of them is named: link them explicitly.
+// The CUDA runtime registers itself with tract when its crate is linked
+// (inventory) and nothing else of it is named: link it explicitly (Metal is
+// named by the probe of `runtime`).
 #[cfg(feature = "cuda")]
 extern crate tract_cuda as _;
-#[cfg(feature = "metal")]
-extern crate tract_metal as _;
 
 pub const BODY_FILE: &str = "toby2_b.body.onnx";
 pub const POLICY_FILE: &str = "toby2_b.policy.onnx";
@@ -36,13 +35,25 @@ pub const MOVE_FEATURES: usize = 31;
 pub const SUMMARY: usize = 6;
 const SQUARES: usize = 64;
 const WDL: usize = 3;
+/// lc0's policy grid, which `idx` reads: 64 * 64 plain moves, then three
+/// rows of promotions (`vocab::grid_index`).
+const POLICY_GRID: i64 = 67 * 64;
+/// Order of the W/D/L outputs (`wdl_order` of the meta).
+const WDL_ORDER: [&str; WDL] = ["loss", "draw", "win"];
 const HASH_CHUNK: usize = 1 << 20;
 
 /// Where the graphs run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Device {
     Cpu,
+    /// Apple GPU (cargo feature `metal`), probed at load.
     Metal,
+    /// NVIDIA GPU (cargo feature `cuda`): CUDA 12.x, that is the driver and
+    /// cudart, NVRTC, cuBLAS and cuDNN on the loader's path, and the
+    /// toolkit's headers (`CUDA_HOME`), with which NVRTC compiles tract's
+    /// kernels at the first load. A missing library is a `NetError::Runtime`;
+    /// any other failure of tract-cuda's context (no device, a kernel that
+    /// does not compile) stops the process.
     Cuda,
 }
 
@@ -87,6 +98,18 @@ struct MetaFile {
     option: String,
     source_file: String,
     source_sha256: String,
+    /// Value features of a move, Stockfish summary, context inputs, side
+    /// inputs (the reference's `T2.NF`, `T2.NS`, `extra_lin.in_features`,
+    /// `T2.NSIDE`).
+    #[serde(rename = "NF")]
+    move_values: usize,
+    #[serde(rename = "NS")]
+    summary: usize,
+    #[serde(rename = "NX")]
+    context: usize,
+    #[serde(rename = "NSIDE")]
+    side: usize,
+    wdl_order: Vec<String>,
     onnx: OnnxMeta,
 }
 
@@ -149,8 +172,8 @@ pub enum NetError {
         found: String,
         expected: String,
     },
-    /// The meta file lacks a field or is not JSON.
-    Meta { reason: String },
+    /// A meta file lacks a field, is not JSON, or its sizes are not the port's.
+    Meta { file: String, reason: String },
     /// tract cannot read, prepare or try a graph.
     Graph { file: String, reason: String },
     /// The device's runtime is not compiled in, or not usable here.
@@ -170,7 +193,7 @@ impl fmt::Display for NetError {
                 found,
                 expected,
             } => write!(f, "{file}: sha256 {found}, expected {expected}"),
-            NetError::Meta { reason } => write!(f, "{META_FILE}: {reason}"),
+            NetError::Meta { file, reason } => write!(f, "{file}: {reason}"),
             NetError::Graph { file, reason } => write!(f, "{file}: {reason}"),
             NetError::Runtime { device, reason } => {
                 write!(f, "{device} runtime unavailable: {reason}")
@@ -184,20 +207,33 @@ impl fmt::Display for NetError {
 impl std::error::Error for NetError {}
 
 /// Network B, shared between threads (`Send + Sync`).
-#[derive(Debug)]
 pub struct Net {
     meta: NetMeta,
+    /// The models folder, hidden from the messages.
+    dir: PathBuf,
+    options: RunOptions,
     body: Box<dyn Runnable>,
     policy: Box<dyn Runnable>,
     value: Box<dyn Runnable>,
 }
 
+/// The meta only: a plan prints its whole graph, and the folder names the user.
+impl fmt::Debug for Net {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Net")
+            .field("meta", &self.meta)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Net {
     /// Reads the three graphs and the meta from `dir`, checks their sha256.
-    /// `threads`: threads of the matrix products on the CPU (0 or 1: one).
+    /// `threads`: threads of the matrix products on the CPU (0 or 1: one, at
+    /// most the machine's); a GPU ignores it.
     pub fn load(dir: &Path, device: Device, threads: usize) -> Result<Net, NetError> {
-        let runtime = runtime(device)?;
+        let runtime = runtime(device, dir)?;
         let meta = read_meta(dir)?;
+        check_sizes(&meta)?;
         let graphs = &meta.onnx.graphs;
         for (file, expected) in [
             (BODY_FILE, &graphs.body.sha256),
@@ -206,22 +242,11 @@ impl Net {
         ] {
             check_sha256(dir, file, expected)?;
         }
-        let executor = if threads > 1 {
-            Executor::multithread(threads)
-        } else {
-            Executor::SingleThread
-        };
-        let options = RunOptions {
-            executor: Some(executor),
-            ..RunOptions::default()
-        };
+        let options = run_options(device, threads);
         let e = meta.embedding;
         let (f32_, i64_) = (DatumType::F32, DatumType::I64);
         let load_graph = |file: &str, inputs: &[(&str, DatumType, String)]| {
-            prepare(&dir.join(file), inputs, runtime, &options).map_err(|err| NetError::Graph {
-                file: file.to_string(),
-                reason: hide_dir(&format!("{err:#}"), dir),
-            })
+            prepare(dir, file, inputs, runtime, &options)
         };
         let body = load_graph(
             BODY_FILE,
@@ -256,6 +281,8 @@ impl Net {
                 source_file: meta.source_file,
                 source_sha256: meta.source_sha256,
             },
+            dir: dir.to_path_buf(),
+            options,
             body,
             policy,
             value,
@@ -268,10 +295,25 @@ impl Net {
         &self.meta
     }
 
+    /// The plans' options (on the CPU, the pool of the matrix products): the
+    /// level model prepares its graph with them and shares the pool.
+    // level.rs (lot 7) reads it once merged; drop the allow then.
+    #[allow(dead_code)]
+    pub(crate) fn run_options(&self) -> &RunOptions {
+        &self.options
+    }
+
     /// `planes`: batch * 112 * 64, `extra`: batch * 36.
     pub fn body(&self, planes: &[f32], extra: &[f32], batch: usize) -> Result<Tokens, NetError> {
-        if batch == 0 || planes.len() != batch * PLANES * SQUARES || extra.len() != batch * CONTEXT
-        {
+        let embedding = self.meta.embedding;
+        let sizes = batch > 0
+            && Some(planes.len()) == batch.checked_mul(PLANES * SQUARES)
+            && Some(extra.len()) == batch.checked_mul(CONTEXT);
+        let out_len = batch
+            .checked_mul(SQUARES)
+            .and_then(|n| n.checked_mul(embedding))
+            .filter(|_| sizes);
+        let Some(out_len) = out_len else {
             return Err(NetError::Input {
                 reason: format!(
                     "body: batch {batch}, {} plane values, {} context values",
@@ -279,16 +321,16 @@ impl Net {
                     extra.len()
                 ),
             });
-        }
+        };
         let out = run(
             &*self.body,
             tvec![
                 tensor(&[batch, PLANES, 8, 8], planes)?,
                 tensor(&[batch, CONTEXT], extra)?,
             ],
+            &self.dir,
         )?;
-        let embedding = self.meta.embedding;
-        let data = floats(&out, 0, batch * SQUARES * embedding)?;
+        let data = floats(&out, 0, out_len)?;
         Ok(Tokens {
             batch,
             embedding,
@@ -312,7 +354,7 @@ impl Net {
         if l == 0
             || sqf.len() != l
             || sqt.len() != l
-            || fr.len() != l * MOVE_FEATURES
+            || Some(fr.len()) != l.checked_mul(MOVE_FEATURES)
             || index >= tokens.batch
         {
             return Err(NetError::Input {
@@ -323,6 +365,22 @@ impl Net {
                     sqt.len(),
                     fr.len()
                 ),
+            });
+        }
+        // tract's Gather stops the process on an index outside its axis and
+        // reads a negative one from the end.
+        if let Some(bad) = idx.iter().find(|i| !(0..POLICY_GRID).contains(*i)) {
+            return Err(NetError::Input {
+                reason: format!("policy: idx {bad} outside 0..{POLICY_GRID}"),
+            });
+        }
+        if let Some(bad) = sqf
+            .iter()
+            .chain(sqt)
+            .find(|s| !(0..SQUARES as i64).contains(*s))
+        {
+            return Err(NetError::Input {
+                reason: format!("policy: square {bad} outside 0..{SQUARES}"),
             });
         }
         let width = SQUARES * tokens.embedding;
@@ -337,6 +395,7 @@ impl Net {
                 tensor(&[l, MOVE_FEATURES], fr)?,
                 tensor(&[1, SUMMARY], summ)?,
             ],
+            &self.dir,
         )?;
         let logits = floats(&out, 0, l)?;
         let w = floats(&out, 1, WDL)?;
@@ -349,7 +408,7 @@ impl Net {
     /// Value head on every position of `tokens`; `summ`: batch * 6.
     pub fn value(&self, tokens: &Tokens, summ: &[f32]) -> Result<Vec<[f32; 3]>, NetError> {
         let batch = tokens.batch;
-        if summ.len() != batch * SUMMARY {
+        if Some(summ.len()) != batch.checked_mul(SUMMARY) {
             return Err(NetError::Input {
                 reason: format!("value: batch {batch}, {} summary values", summ.len()),
             });
@@ -360,6 +419,7 @@ impl Net {
                 tensor(&[batch, SQUARES, tokens.embedding], &tokens.data)?,
                 tensor(&[batch, SUMMARY], summ)?,
             ],
+            &self.dir,
         )?;
         let w = floats(&out, 0, batch * WDL)?;
         Ok(w.chunks_exact(WDL).map(|c| [c[0], c[1], c[2]]).collect())
@@ -393,20 +453,32 @@ impl Net {
     }
 }
 
-/// tract's runtime for `device`; the GPU ones exist only with their feature.
-pub(crate) fn runtime(device: Device) -> Result<&'static dyn Runtime, NetError> {
-    let name = device.runtime_name();
-    match runtime_for_name(name) {
-        Ok(Some(rt)) => Ok(rt),
-        Ok(None) => Err(NetError::Runtime {
-            device,
-            reason: format!("not compiled in (cargo feature `{name}`)"),
-        }),
-        Err(e) => Err(NetError::Runtime {
-            device,
-            reason: format!("{e:#}"),
-        }),
+/// Options of the plans: on the CPU, a pool of `threads` threads (at most
+/// the machine's) for the matrix products; a GPU runs them itself.
+fn run_options(device: Device, threads: usize) -> RunOptions {
+    let cores = std::thread::available_parallelism().map_or(threads, |n| n.get());
+    let threads = threads.min(cores);
+    RunOptions {
+        executor: (device == Device::Cpu && threads > 1).then(|| Executor::multithread(threads)),
+        ..RunOptions::default()
     }
+}
+
+/// tract's runtime for `device`; the GPU ones exist only with their feature.
+/// `dir`: the models folder, hidden from the messages.
+pub(crate) fn runtime(device: Device, dir: &Path) -> Result<&'static dyn Runtime, NetError> {
+    let name = device.runtime_name();
+    let unavailable = |reason: String| NetError::Runtime { device, reason };
+    let rt = runtime_for_name(name)
+        .map_err(|e| unavailable(tract_reason(&e, dir)))?
+        .ok_or_else(|| unavailable(format!("not compiled in (cargo feature `{name}`)")))?;
+    // tract-metal's context stops the process without a Metal device: try
+    // one here, for an error instead.
+    #[cfg(feature = "metal")]
+    if device == Device::Metal {
+        tract_metal::MetalContext::new().map_err(|e| unavailable(tract_reason(&e, dir)))?;
+    }
+    Ok(rt)
 }
 
 fn read_meta(dir: &Path) -> Result<MetaFile, NetError> {
@@ -415,8 +487,40 @@ fn read_meta(dir: &Path) -> Result<MetaFile, NetError> {
         reason: e.to_string(),
     })?;
     serde_json::from_str(&text).map_err(|e| NetError::Meta {
+        file: META_FILE.to_string(),
         reason: e.to_string(),
     })
+}
+
+/// The meta's sizes against the port's. A row of `fr` is the move's value
+/// features, then both rating RBFs: `extra` without the side inputs.
+fn check_sizes(meta: &MetaFile) -> Result<(), NetError> {
+    let wrong = |reason: String| {
+        Err(NetError::Meta {
+            file: META_FILE.to_string(),
+            reason,
+        })
+    };
+    let fr = meta
+        .move_values
+        .checked_add(meta.context)
+        .and_then(|n| n.checked_sub(meta.side));
+    for (what, found, port) in [
+        ("NF + NX - NSIDE", fr, MOVE_FEATURES),
+        ("NS", Some(meta.summary), SUMMARY),
+        ("NX", Some(meta.context), CONTEXT),
+    ] {
+        if found != Some(port) {
+            return wrong(format!("{what} is {found:?}, the port reads {port}"));
+        }
+    }
+    if meta.wdl_order.iter().map(String::as_str).ne(WDL_ORDER) {
+        return wrong(format!(
+            "wdl_order {:?}, the port reads {WDL_ORDER:?}",
+            meta.wdl_order
+        ));
+    }
+    Ok(())
 }
 
 /// `file`'s sha256 against its `.sha256` file (`<hex>  <name>`) and the meta.
@@ -463,10 +567,23 @@ fn sha256_hex(path: &Path) -> std::io::Result<String> {
         .collect())
 }
 
-/// The graph at `path` with the contract's inputs (`(name, type, "dims")`,
-/// dims comma-separated, symbols by name), decluttered, then prepared by
-/// `runtime` (the CPU runtime optimizes it).
+/// The graph `file` of `dir` with the contract's inputs (`(name, type,
+/// "dims")`, dims comma-separated, symbols by name), decluttered, then
+/// prepared by `runtime` (the CPU runtime optimizes it).
 pub(crate) fn prepare(
+    dir: &Path,
+    file: &str,
+    inputs: &[(&str, DatumType, String)],
+    runtime: &dyn Runtime,
+    options: &RunOptions,
+) -> Result<Box<dyn Runnable>, NetError> {
+    prepare_graph(&dir.join(file), inputs, runtime, options).map_err(|e| NetError::Graph {
+        file: file.to_string(),
+        reason: tract_reason(&e, dir),
+    })
+}
+
+fn prepare_graph(
     path: &Path,
     inputs: &[(&str, DatumType, String)],
     runtime: &dyn Runtime,
@@ -498,14 +615,19 @@ pub(crate) fn prepare(
 pub(crate) fn tensor<T: Datum + Copy>(shape: &[usize], data: &[T]) -> Result<TValue, NetError> {
     Tensor::from_shape(shape, data)
         .map(IntoTValue::into_tvalue)
-        .map_err(|e| NetError::Input {
-            reason: format!("{e:#}"),
+        .map_err(|_| NetError::Input {
+            reason: format!("{} values for the shape {shape:?}", data.len()),
         })
 }
 
-pub(crate) fn run(plan: &dyn Runnable, inputs: TVec<TValue>) -> Result<TVec<TValue>, NetError> {
+/// One pass of `plan`; `dir`: the models folder, hidden from the messages.
+pub(crate) fn run(
+    plan: &dyn Runnable,
+    inputs: TVec<TValue>,
+    dir: &Path,
+) -> Result<TVec<TValue>, NetError> {
     plan.run(inputs).map_err(|e| NetError::Run {
-        reason: format!("{e:#}"),
+        reason: tract_reason(&e, dir),
     })
 }
 
@@ -517,7 +639,7 @@ pub(crate) fn floats(out: &[TValue], ix: usize, len: usize) -> Result<Vec<f32>, 
         .ok_or_else(|| fail(format!("output {ix} missing")))?;
     let v: Vec<f32> = t
         .to_plain_array_view::<f32>()
-        .map_err(|e| fail(format!("{e:#}")))?
+        .map_err(|_| fail(format!("output {ix}: not f32 values on the host")))?
         .iter()
         .copied()
         .collect();
@@ -530,16 +652,35 @@ pub(crate) fn floats(out: &[TValue], ix: usize, len: usize) -> Result<Vec<f32>, 
     Ok(v)
 }
 
-/// `text` without `dir`, written raw or escaped (`{:?}`, `\\` on Windows).
-pub(crate) fn hide_dir(text: &str, dir: &Path) -> String {
-    // A root or relative-dot folder names nobody and would match everywhere.
-    if dir.file_name().is_none() {
-        return text.to_string();
+/// A tract error as a message, through `hide_paths`.
+fn tract_reason(err: &TractError, dir: &Path) -> String {
+    hide_paths(&format!("{err:#}"), dir)
+}
+
+/// `text` without the models folder `dir` (`<models>`) nor the home folder
+/// (`~`). Every message that comes from tract goes through it: messages end
+/// up in the GUI's logs, and a full path names the user (tract-cuda names its
+/// kernel cache, `~/.cache/tract/...`).
+pub(crate) fn hide_paths(text: &str, dir: &Path) -> String {
+    hide(text, dir, std::env::home_dir().as_deref())
+}
+
+/// `dir` first (it is often under `home`), each written raw or escaped
+/// (`{:?}`, `\\` on Windows).
+fn hide(text: &str, dir: &Path, home: Option<&Path>) -> String {
+    let mut out = text.to_string();
+    for (path, label) in [(Some(dir), "<models>"), (home, "~")] {
+        // A root or relative-dot folder names nobody and would match everywhere.
+        let Some(path) = path.filter(|p| p.file_name().is_some()) else {
+            continue;
+        };
+        let raw = path.to_string_lossy();
+        let escaped = format!("{raw:?}");
+        out = out
+            .replace(&escaped[1..escaped.len() - 1], label)
+            .replace(raw.as_ref(), label);
     }
-    let raw = dir.to_string_lossy();
-    let escaped = format!("{raw:?}");
-    text.replace(&escaped[1..escaped.len() - 1], "<models>")
-        .replace(raw.as_ref(), "<models>")
+    out
 }
 
 #[cfg(test)]
@@ -560,13 +701,45 @@ mod tests {
     }
 
     #[test]
-    fn hide_dir_removes_the_folder() {
-        let dir = Path::new("/home/someone/models");
-        let text = "Opening \"/home/someone/models/toby2_b.body.onnx\" failed";
-        assert_eq!(
-            hide_dir(text, dir),
-            "Opening \"<models>/toby2_b.body.onnx\" failed"
+    fn hide_removes_the_folders() {
+        let (dir, home) = (
+            Path::new("/home/someone/models"),
+            Path::new("/home/someone"),
         );
-        assert_eq!(hide_dir("a.b", Path::new(".")), "a.b");
+        let text = "Opening \"/home/someone/models/toby2_b.body.onnx\": /home/someone/.cache";
+        assert_eq!(
+            hide(text, dir, Some(home)),
+            "Opening \"<models>/toby2_b.body.onnx\": ~/.cache"
+        );
+        let windows = format!("{:?}", r"C:\Users\someone\models\a.onnx");
+        assert_eq!(
+            hide(&windows, Path::new(r"C:\Users\someone\models"), None),
+            format!("{:?}", r"<models>\a.onnx")
+        );
+        assert_eq!(hide("a.b", Path::new("."), Some(Path::new("/"))), "a.b");
+    }
+
+    /// A real tract message names the file it cannot open; the error keeps
+    /// the file's name, not the folder.
+    #[test]
+    fn tract_messages_hide_the_folder() {
+        let dir = std::env::temp_dir().join(format!("toby-net-hide-{}", std::process::id()));
+        let folder = dir.to_string_lossy();
+        let raw = tract_onnx::onnx()
+            .model_for_path(dir.join("missing.onnx"))
+            .expect_err("no such graph");
+        assert!(
+            format!("{raw:#}").contains(folder.as_ref()),
+            "tract no longer names the path: this test proves nothing"
+        );
+        let rt = runtime(Device::Cpu, &dir).expect("cpu runtime");
+        let err = prepare(&dir, "missing.onnx", &[], rt, &RunOptions::default())
+            .expect_err("no such graph");
+        let text = err.to_string();
+        assert!(!text.contains(folder.as_ref()), "{text}");
+        assert!(
+            text.contains("<models>") && text.contains("missing.onnx"),
+            "{text}"
+        );
     }
 }
