@@ -760,9 +760,11 @@ fn records(display: &str) -> Vec<Value> {
 
 /// Replays one record: its commands, `stop` where the harness sent it.
 fn replay(s: &mut Session, sent: &[String]) -> Vec<String> {
-    let deepening_off = sent
-        .iter()
-        .any(|l| l == "setoption name Deepening value false");
+    // Deepening runs only with Move Evaluations on.
+    let deepening_off = sent.iter().any(|l| {
+        l == "setoption name Deepening value false"
+            || l == "setoption name Move Evaluations value Off"
+    });
     let infinite = sent
         .iter()
         .any(|l| l.starts_with("go") && l.contains("infinite"));
