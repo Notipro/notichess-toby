@@ -197,7 +197,7 @@ engine process: which process ran a search, its `seq`, and the `setoption`,
 changes. A port's commands compare within the same sequence of searches on
 one process; everything else is the same for any number of parallel engines.
 The committed subset is not cut out of the full set: it is a whole run of its
-own (`golden.py --set math,rating,limits,e2e,net --limit limits=20,e2e=9,net=8
+own (`golden.py --set math,rating,limits,e2e,net --limit limits=20,e2e=8,net=6
 --jobs 1 --ci-subset`), so its Stockfish sequences are complete too.
 
 Plus `math.json` (grids of inputs and outputs for every formula of
