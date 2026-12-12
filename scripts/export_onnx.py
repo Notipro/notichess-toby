@@ -17,7 +17,9 @@ The graphs compute exactly what the reference computes, cut where its engine cut
                        move_logits, loss_logp           one position (K ratings, L legal moves)
 
 Each graph is checked with onnxruntime against the PyTorch module on real positions (batch 1 and 32,
-several L and K); the script fails above 1e-4 absolute and prints the measured maxima, also kept in
+several L and K); the script fails above 1e-4 absolute (the body's raw tokens: twice PyTorch's own variation
+between batch 1 and batch 32, the body then held to the network tolerances through the heads) and prints the
+measured maxima, also kept in
 the meta files. Opset 17, fp32, TorchScript exporter.
 """
 
@@ -73,24 +75,27 @@ def max_abs(a, b):
 
 
 class Checks:
-    """Measured maxima |onnxruntime - PyTorch| per graph and output; fails above TOL at the end."""
+    """Measured maxima |onnxruntime - PyTorch| per graph and output; fails above each one's bound at the end (TOL, or the
+    bound given with the measure: the body's raw tokens, see main)."""
 
     def __init__(self):
         self.res = {}
+        self.bound = {}
         self.info = {}
 
-    def add(self, graph, what, value):
+    def add(self, graph, what, value, bound=TOL):
         key = f"{graph}.{what}"
         self.res[key] = max(self.res.get(key, 0.0), value)
+        self.bound[key] = bound
 
     def report(self):
-        bad = {k: v for k, v in self.res.items() if v > TOL}
+        bad = {k: (v, self.bound[k]) for k, v in self.res.items() if v > self.bound[k]}
         for k, v in sorted(self.res.items()):
-            print(f"max |onnx - torch| {k}: {v:.3e}", flush=True)
+            print(f"max |onnx - torch| {k}: {v:.3e} (bound {self.bound[k]:.3e})", flush=True)
         for k, v in sorted(self.info.items()):
             print(f"info {k}: {v:.3e}", flush=True)
         if bad:
-            raise SystemExit(f"above {TOL}: {bad}")
+            raise SystemExit(f"above the bound: {bad}")
 
 
 def export(module, args, path, inputs, outputs, axes):
@@ -175,6 +180,7 @@ def main():
 
     sys.path.insert(0, a.toby_src)
     import chess
+    import numpy as np
     import torch
     import toby2 as T2
 
@@ -235,13 +241,20 @@ def main():
     export(body_m, (P[:2], X[:2]), files["body"], ["planes", "extra"], ["x"],
            {"planes": {0: "B"}, "extra": {0: "B"}, "x": {0: "B"}})
     print(f"body exported in {time.time() - t:.0f}s, {files['body'].stat().st_size / 1e6:.0f} MB", flush=True)
-    s = session(files["body"], threads)
-    for i in range(4):
-        checks.add("body", "x.batch1", max_abs(s.run(["x"], {"planes": P[i:i + 1].numpy(), "extra": X[i:i + 1].numpy()})[0], xs[i:i + 1]))
+    # The body's raw tokens: fp32 sums of 15 encoder layers, the summation order alone moves them by about 1e-3
+    # (PyTorch at batch 32 against PyTorch at batch 1, below). Their bound is twice that variation of the reference
+    # itself; the body is then held to the contract's network tolerances through the heads (chain, below).
     with torch.inference_mode():
         x32 = body_m(P[:32], X[:32])
-    checks.add("body", "x.batch32", max_abs(s.run(["x"], {"planes": P[:32].numpy(), "extra": X[:32].numpy()})[0], x32))
-    checks.info["torch_body_batch32_vs_batch1"] = max_abs(x32, xs[:32])   # PyTorch against itself: informative only
+    self_var = max_abs(x32, xs[:32])
+    body_bound = max(TOL, 2 * self_var)
+    checks.info["torch_body_batch32_vs_batch1"] = self_var
+    checks.info["body_x_max_abs"] = float(xs.abs().max())
+    s = session(files["body"], threads)
+    for i in range(len(boards)):
+        checks.add("body", "x.batch1", max_abs(s.run(["x"], {"planes": P[i:i + 1].numpy(), "extra": X[i:i + 1].numpy()})[0],
+                                               xs[i:i + 1]), body_bound)
+    checks.add("body", "x.batch32", max_abs(s.run(["x"], {"planes": P[:32].numpy(), "extra": X[:32].numpy()})[0], x32), body_bound)
     del s
 
     # ---- policy: every probe position, value inputs masked and valued (L from 1 to 218)
@@ -272,16 +285,18 @@ def main():
                                           "fr": fr.numpy(), "summ": summ.numpy()})
             checks.add("policy", "logits", max_abs(o[0], lg))
             checks.add("policy", "wdl", max_abs(o[1], wdl))
-            # end to end through both graphs, in probabilities (what the tolerances of the contract speak of)
-            if i < 8:
-                xo = session_body_cache(files["body"], threads).run(["x"], {"planes": P[i:i + 1].numpy(), "extra": X[i:i + 1].numpy()})[0]
-                o2 = s.run(["logits", "wdl"], {"x": xo, "idx": idx.numpy(), "sqf": sq[:, 0].numpy(), "sqt": sq[:, 1].numpy(),
-                                               "fr": fr.numpy(), "summ": summ.numpy()})
-                p_t = torch.softmax(lg.double(), 0).numpy()
-                p_o = torch.softmax(torch.from_numpy(o2[0]).double(), 0).numpy()
-                checks.add("chain", "probabilities", max_abs(p_o, p_t))
-                checks.add("chain", "wdl_probabilities", max_abs(torch.softmax(torch.from_numpy(o2[1]).double(), 1).numpy(),
-                                                                 torch.softmax(wdl.double(), 1).numpy()))
+            # end to end through both graphs, as the contract's network tolerances: probabilities 1e-4, log 5e-4 above 1e-6
+            xo = session_body_cache(files["body"], threads).run(["x"], {"planes": P[i:i + 1].numpy(), "extra": X[i:i + 1].numpy()})[0]
+            o2 = s.run(["logits", "wdl"], {"x": xo, "idx": idx.numpy(), "sqf": sq[:, 0].numpy(), "sqt": sq[:, 1].numpy(),
+                                           "fr": fr.numpy(), "summ": summ.numpy()})
+            lp_t = torch.log_softmax(lg.double(), 0).numpy()
+            lp_o = torch.log_softmax(torch.from_numpy(o2[0]).double(), 0).numpy()
+            checks.add("chain", "probabilities", max_abs(np.exp(lp_o), np.exp(lp_t)))
+            above = np.exp(lp_t) > 1e-6
+            checks.add("chain", "log_probabilities_above_1e-6", max_abs(lp_o[above], lp_t[above]), 5e-4)
+            checks.add("chain", "wdl_probabilities", max_abs(torch.softmax(torch.from_numpy(o2[1]).double(), 1).numpy(),
+                                                             torch.softmax(wdl.double(), 1).numpy()))
+            checks.info["chain_logits"] = max(checks.info.get("chain_logits", 0.0), max_abs(o2[0], lg))
     del s
     BODY_CACHE.clear()
 
@@ -322,6 +337,7 @@ def main():
     checks.report()
     meta["onnx"]["checks"] = {k: v for k, v in checks.res.items() if not k.startswith("level.")}
     meta["onnx"]["checks_info"] = checks.info
+    meta["onnx"]["check_bounds"] = {k: v for k, v in checks.bound.items() if not k.startswith("level.")}
     (out / f"{stem}.meta.json").write_text(json.dumps(meta, indent=1, default=str) + "\n")
     if level is not None:
         level["onnx"]["checks"] = {k: v for k, v in checks.res.items() if k.startswith("level.")}
