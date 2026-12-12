@@ -8,10 +8,7 @@
 //! `$TOBY_MODELS`; without them they are skipped with a message, unless
 //! `TOBY_REQUIRE_MODEL=1`. `--nocapture` prints the measured maxima.
 
-mod common;
-
-use common::{fixtures, game_of};
-use notichess_toby::board::Position;
+use notichess_toby::board::{Game, Position};
 use notichess_toby::level::{
     self, ctx_vec, dist_line, end_line, error_lines, format_g6, loss_bin, parse_command, ply,
     LevelNet, LevelRequest, LevelService, ValuesMode, LEVEL_FILE,
@@ -82,7 +79,8 @@ fn loss_classes() {
     assert_eq!(es, es_same);
     // Mates stay uncapped, other values are capped at +-2000.
     assert_eq!(loss_bin(Some(10000), Some(-10000)).map(|b| b.0), Some(7));
-    assert_eq!(loss_bin(Some(25000), Some(9500)).map(|b| b.0), Some(7));
+    // 25000 is a mate (10000), 9500 is capped at 2000: ES 100 against 99.93, a loss of 0.07 point.
+    assert_eq!(loss_bin(Some(25000), Some(9500)).map(|b| b.0), Some(1));
     assert_eq!(
         loss_bin(Some(2500), Some(2000)).map(|b| b.0),
         Some(0),
@@ -257,6 +255,45 @@ fn blocks(received: &Value) -> Vec<Vec<&str>> {
     out
 }
 
+/// The blocks of `row` in the order of its items. A syntax error prints on
+/// receipt, so in a batch it comes BEFORE the answers of the earlier commands:
+/// those items take the block equal to their error text, the others the
+/// remaining blocks in order.
+fn blocks_by_item(row: &Value) -> Vec<Vec<&str>> {
+    let items = row["items"].as_array().expect("items");
+    let mut rest = blocks(&row["received"]);
+    let mut taken: Vec<Option<Vec<&str>>> = items
+        .iter()
+        .map(|item| {
+            let tokens: Vec<&str> = item["command"]
+                .as_str()
+                .expect("command")
+                .split_whitespace()
+                .collect();
+            let text = parse_command(&tokens).err()?;
+            let want = error_lines(&text);
+            let at = rest.iter().position(|b| b.iter().eq(want.iter()))?;
+            Some(rest.remove(at))
+        })
+        .collect();
+    let mut rest = rest.into_iter();
+    let out: Vec<Vec<&str>> = taken
+        .iter_mut()
+        .map(|t| t.take().or_else(|| rest.next()).unwrap_or_default())
+        .collect();
+    assert!(
+        out.iter().all(|b| !b.is_empty()),
+        "{}: a command has no answer",
+        row["id"]
+    );
+    assert!(
+        rest.next().is_none(),
+        "{}: more answers than commands",
+        row["id"]
+    );
+    out
+}
+
 fn default_cadence_of(options: &Value) -> &'static str {
     match options["Time Control"].as_str() {
         Some("Rapid") => "rapid",
@@ -290,16 +327,67 @@ fn searched_of(end: &str) -> Option<(i32, i32)> {
     }
 }
 
+/// The game of an item: root FEN (or `startpos`) and legal UCI moves. Not
+/// `common::game_of`: `common` would be dead code here (`level.jsonl` rows need
+/// no join with `cases.jsonl`).
+fn game_of(item: &Value) -> Game {
+    let root = item["root_fen"].as_str().unwrap_or("startpos");
+    let moves: Vec<&str> = item["moves"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let setup = if root == "startpos" || root.is_empty() {
+        "startpos".to_string()
+    } else {
+        format!("fen {root}")
+    };
+    let game = Game::from_position_command(&format!("{setup} moves {}", moves.join(" ")))
+        .expect("root FEN");
+    assert_eq!(game.moves().len(), moves.len(), "an illegal move in {item}");
+    game
+}
+
+/// The rows of `level.jsonl` in every fixture set (committed subset, then
+/// `$TOBY_FIXTURES`). Self-contained rows (each item carries its FEN): no join
+/// with `cases.jsonl`, unlike `common::fixtures`.
+fn level_rows() -> Vec<Value> {
+    let mut roots = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")];
+    roots.extend(std::env::var_os("TOBY_FIXTURES").map(PathBuf::from));
+    let mut out = Vec::new();
+    for root in roots {
+        let mut sets: Vec<PathBuf> = std::fs::read_dir(&root)
+            .map(|d| d.flatten().map(|e| e.path()).collect())
+            .unwrap_or_default();
+        sets.sort();
+        for file in sets
+            .iter()
+            .map(|s| s.join("level.jsonl"))
+            .filter(|f| f.exists())
+        {
+            let text = std::fs::read_to_string(&file)
+                .unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+            out.extend(text.lines().filter(|l| !l.trim().is_empty()).map(|l| {
+                serde_json::from_str::<Value>(l)
+                    .unwrap_or_else(|e| panic!("{}: {e}", file.display()))
+            }));
+        }
+    }
+    if out.is_empty() {
+        eprintln!("skipped: no level.jsonl");
+    }
+    out
+}
+
 #[test]
 fn parity_with_the_reference() {
     let Some(service) = service() else {
         return;
     };
-    let rows = fixtures("level.jsonl");
+    let rows = level_rows();
     let (mut curves, mut worst_curve, mut worst_prob) = (0usize, 0.0f64, 0.0f64);
-    for (_, row) in &rows {
+    for row in &rows {
         let items = row["items"].as_array().expect("items");
-        let expected = blocks(&row["received"]);
+        let expected = blocks_by_item(row);
         assert_eq!(
             items.len(),
             expected.len(),
@@ -325,7 +413,7 @@ fn parity_with_the_reference() {
                             vec![(req.uci.clone(), played), ("best".to_string(), best)]
                         })
                         .unwrap_or_default();
-                    let search = move |_: &notichess_toby::board::Game| Ok(Some(values.clone()));
+                    let search = move |_: &Game| Ok(Some(values.clone()));
                     service.answer(
                         &game,
                         &req,
@@ -410,9 +498,9 @@ fn searched_values_match_the_reference() {
     .unwrap_or_else(|e| panic!("{e}"));
     let cancel = AtomicBool::new(false);
     let mut checked = 0;
-    for (_, row) in fixtures("level.jsonl") {
+    for row in level_rows() {
         let items = row["items"].as_array().expect("items");
-        for (item, want) in items.iter().zip(blocks(&row["received"])) {
+        for (item, want) in items.iter().zip(blocks_by_item(&row)) {
             let Some((best, played)) = want.last().and_then(|e| searched_of(e)) else {
                 continue;
             };
