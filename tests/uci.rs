@@ -514,6 +514,127 @@ done
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn count_bestmoves(lines: &[String]) -> usize {
+    lines.iter().filter(|l| l.starts_with("bestmove ")).count()
+}
+
+/// Every line until `readyok` (an `isready` is the last thing sent).
+fn drain(s: &mut Session) -> Vec<String> {
+    s.send("isready");
+    s.until(|l| l == "readyok")
+}
+
+#[test]
+fn two_go_in_a_row_give_exactly_two_bestmoves() {
+    let mut s = Session::start(&[]);
+    s.send("position startpos");
+    s.send("go infinite");
+    s.send("go infinite");
+    s.send("stop");
+    // The first search ends when the second one starts, the second at `stop`.
+    let mut got = s.until(|l| l.starts_with("bestmove"));
+    got.extend(s.until(|l| l.starts_with("bestmove")));
+    got.extend(drain(&mut s));
+    assert_eq!(count_bestmoves(&got), 2, "{got:#?}");
+}
+
+#[test]
+fn isready_during_a_search_answers_at_once() {
+    let mut s = Session::start(&[]);
+    s.send("go infinite");
+    s.send("isready");
+    let got = s.until(|l| l == "readyok");
+    assert_eq!(count_bestmoves(&got), 0, "{got:#?}");
+    s.send("stop");
+    let rest = s.until_prefix("bestmove");
+    assert_eq!(count_bestmoves(&rest), 1);
+}
+
+#[test]
+fn newgame_and_position_during_a_search() {
+    let mut s = Session::start(&[]);
+    s.send("go infinite");
+    s.send("position startpos moves e2e4");
+    // The position does not touch the search running; `ucinewgame` stops it.
+    s.send("isready");
+    let got = s.until(|l| l == "readyok");
+    assert_eq!(count_bestmoves(&got), 0, "{got:#?}");
+    s.send("ucinewgame");
+    let mut rest = s.until_prefix("bestmove");
+    rest.extend(drain(&mut s));
+    assert_eq!(count_bestmoves(&rest), 1, "{rest:#?}");
+}
+
+#[test]
+fn stop_during_a_batch_answers_every_command_then_ends_it() {
+    let mut s = Session::start(&[]);
+    s.send("toby batch begin");
+    for _ in 0..300 {
+        s.send("toby likelihood e2e4 2000");
+    }
+    s.send("toby batch end");
+    s.send("stop");
+    let got = s.until_prefix("info string toby batch end");
+    let errors: Vec<&String> = got
+        .iter()
+        .filter(|l| l.starts_with("info string toby likelihood error"))
+        .collect();
+    assert_eq!(errors.len(), 300, "{} lines", got.len());
+    assert!(errors
+        .iter()
+        .all(|l| l.contains("not shipped") || l.ends_with("stopped")));
+}
+
+/// A Stockfish alive but deaf to `stop`, and a `go` that never answers.
+#[cfg(unix)]
+#[test]
+fn a_stockfish_that_ignores_stop_does_not_freeze_the_engine() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("toby sourd {}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = dir.join("sf.sh");
+    std::fs::write(
+        &script,
+        r##"#!/bin/sh
+while IFS= read -r line; do
+  case "$line" in
+    uci) echo "id name Stockfish 19"; echo "option name Threads type spin default 1 min 1 max 1024"; echo "option name Hash type spin default 16 min 1 max 33554432"; echo "option name Clear Hash type button"; echo "option name MultiPV type spin default 1 min 1 max 256"; echo uciok;;
+    isready) echo readyok;;
+    go*) exec sleep 600;;
+  esac
+done
+"##,
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut s = Session::start(&[("STOCKFISH", script.to_str().unwrap())]);
+    s.send("isready");
+    s.until_prefix("readyok");
+    s.send("position startpos");
+    s.send("go");
+    thread::sleep(Duration::from_millis(300));
+    s.send("stop");
+    let start = Instant::now();
+    let got = s.until_prefix("bestmove");
+    assert!(is_uci_move(bestmove(&got)), "{got:?}");
+    assert!(
+        start.elapsed() < Duration::from_secs(20),
+        "{:?}",
+        start.elapsed()
+    );
+    // The engine answers, loads again and ends on `quit`.
+    s.send("isready");
+    s.until_prefix("readyok");
+    s.send("go");
+    thread::sleep(Duration::from_millis(300));
+    s.send("go");
+    let got = s.until_prefix("bestmove");
+    assert!(is_uci_move(bestmove(&got)), "{got:?}");
+    s.send("quit");
+    s.finish();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // ---------------------------------------------------------------------------
 // With the model and Stockfish
 // ---------------------------------------------------------------------------
@@ -719,32 +840,98 @@ fn normalize(line: &str) -> Option<String> {
     Some(line.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
-/// Numbers are compared as numbers, within the network's tolerance.
-fn same_line(a: &str, b: &str) -> bool {
+/// What the network's tolerance (docs/CONTRACT.md: probabilities 3e-4, W/D/L
+/// 2.5e-4) allows on token `i` of a line, with one unit of the last digit shown
+/// for the rounding. None: the token must be identical (depth, nodes, ranks,
+/// counts, moves, ratings, `E`: nothing there comes from the network).
+fn tolerance(t: &[&str], i: usize, display: &str) -> Option<f64> {
+    const PROB: f64 = 3e-4;
+    const WDL: f64 = 2.5e-4;
+    let num = |s: &str| s.trim_matches(['(', ')', '%', '+']).parse::<f64>().ok();
+    let key = if i > 0 { t[i - 1] } else { "" };
+    let count = |name: &str| {
+        t.iter()
+            .position(|x| *x == name)
+            .and_then(|k| t.get(k + 1))
+            .and_then(|x| num(x))
+            .unwrap_or(1.0)
+    };
+    match key {
+        "prob" | "maia" => return Some(PROB + 1e-5),
+        "es" => return Some(PROB + 1e-4),
+        "gap" => return Some(2.0 * PROB + 1e-4),
+        "covered" => return Some(PROB * count("evaluated").max(1.0) + 1e-4),
+        // The mass of the moves not listed: a sum of their probabilities.
+        "others" => return Some(PROB * num(t.get(i + 1)?).unwrap_or(1.0).max(1.0) + 1e-4),
+        "N:" => return Some(PROB * 1e5 + 1.0),
+        "(P:" => return Some(PROB * 100.0 + 0.01),
+        "(WL:" | "(Q:" | "(S:" => return Some(2.0 * WDL + 1e-5),
+        "(D:" => return Some(WDL + 1e-3),
+        "(V:" => return Some(2.0 * WDL + 1e-4),
+        "cp" => {
+            let c = num(t[i])?;
+            // A probability in percent, or W - L through the tan of the score.
+            let slope = 111.714640912 * 1.5620688421 * (1.0 + (c / 111.714640912).powi(2));
+            let from_wl = 2.0 * WDL * slope + 1.0;
+            return Some(if display == "chessbase" {
+                PROB * 100.0 + 1.0
+            } else {
+                from_wl.max(PROB * 100.0 + 1.0)
+            });
+        }
+        _ => {}
+    }
+    // W/D/L in per mille: the three numbers after `wdl`.
+    if (1..=3).any(|k| i >= k && t[i - k] == "wdl") {
+        return Some(WDL * 1000.0 + 1.0);
+    }
+    // A probability in percent (the summary line).
+    if t[i].ends_with('%') {
+        return Some(PROB * 100.0 + 0.1);
+    }
+    None
+}
+
+/// Same line, each number within its field's tolerance.
+fn same_line(a: &str, b: &str, display: &str) -> bool {
     let (ta, tb): (Vec<&str>, Vec<&str>) = (a.split(' ').collect(), b.split(' ').collect());
+    let num = |t: &str| t.trim_matches(['(', ')', '%', '+']).parse::<f64>().ok();
     ta.len() == tb.len()
-        && ta.iter().zip(&tb).all(|(x, y)| {
-            if x == y {
-                return true;
-            }
-            let num = |t: &str| t.trim_matches(['(', ')', '%']).parse::<f64>().ok();
-            match (num(x), num(y)) {
-                (Some(p), Some(q)) => {
-                    let integer = !x.contains('.') && !y.contains('.');
-                    // A percentage is shown to one decimal: a probability within
-                    // the network's tolerance can round the other way.
-                    let tol = if x.trim_end_matches(')').ends_with('%') {
-                        0.11
-                    } else if integer {
-                        1.0f64.max(0.002 * p.abs())
-                    } else {
-                        2e-3 + 2e-3 * p.abs()
-                    };
-                    (p - q).abs() <= tol
+        && (0..ta.len()).all(|i| {
+            ta[i] == tb[i]
+                || match (tolerance(&ta, i, display), num(ta[i]), num(tb[i])) {
+                    (Some(tol), Some(p), Some(q)) => (p - q).abs() <= tol,
+                    _ => false,
                 }
-                _ => false,
-            }
         })
+}
+
+#[test]
+fn tolerances_are_per_field() {
+    let d = "standard";
+    // Inside the network's tolerance, shown rounded the other way.
+    assert!(same_line(
+        "prob 0.02867 maia 0.02867",
+        "prob 0.02868 maia 0.02868",
+        d
+    ));
+    assert!(same_line("(P: 75.52%) N: 75523", "(P: 75.53%) N: 75540", d));
+    assert!(same_line(
+        "wdl 557 354 89 es 0.7340",
+        "wdl 557 354 89 es 0.7339",
+        d
+    ));
+    // Outside, or not from the network: identical.
+    assert!(!same_line("N: 75523", "N: 75600", d));
+    assert!(!same_line("nodes 150000", "nodes 150300", d));
+    assert!(!same_line("rating 2000 (FIDE)", "rating 2004 (FIDE)", d));
+    assert!(!same_line("E = 2000", "E = 2001", d));
+    assert!(!same_line("multipv 3", "multipv 4", d));
+    assert!(!same_line("depth 10", "depth 11", d));
+    assert!(!same_line("prob 0.0500", "prob 0.0510", d));
+    assert!(!same_line("wdl 500 300 200", "wdl 503 300 197", d));
+    assert!(!same_line("others 0.1000 5", "others 0.1100 5", d));
+    assert!(!same_line("pv e2e4", "pv d2d4", d));
 }
 
 fn read_jsonl(path: &Path) -> Vec<Value> {
@@ -757,9 +944,11 @@ fn read_jsonl(path: &Path) -> Vec<Value> {
 }
 
 /// The records of `uci_<display>.jsonl` in the committed subset and `$TOBY_FIXTURES`.
-fn records(display: &str) -> Vec<Value> {
+fn records(display: &str, subset_only: bool) -> Vec<Value> {
     let mut roots = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")];
-    roots.extend(std::env::var_os("TOBY_FIXTURES").map(PathBuf::from));
+    if !subset_only {
+        roots.extend(std::env::var_os("TOBY_FIXTURES").map(PathBuf::from));
+    }
     let mut out = Vec::new();
     for root in roots {
         let Ok(dir) = std::fs::read_dir(&root) else {
@@ -836,11 +1025,14 @@ fn preamble(s: &mut Session) {
     s.until_prefix("bestmove");
 }
 
-fn parity(display: &str) {
-    let Some((m, sf)) = real_env() else { return };
-    let records = records(display);
+/// Replays the records of a display; returns (cases compared, cases that differ).
+fn parity(display: &str, subset_only: bool) -> (usize, usize) {
+    let Some((m, sf)) = real_env() else {
+        return (0, 0);
+    };
+    let records = records(display, subset_only);
     assert!(!records.is_empty(), "no uci_{display}.jsonl fixture");
-    let mut wrong = 0;
+    let (mut wrong, mut compared) = (0, 0);
     for r in &records {
         let id = r["id"].as_str().unwrap_or("?");
         eprintln!("case {id}");
@@ -853,6 +1045,7 @@ fn parity(display: &str) {
         if id.contains("handshake") {
             continue; // the port's own handshake, checked above
         }
+        compared += 1;
         let want: Vec<String> = r["received"]
             .as_array()
             .unwrap()
@@ -866,7 +1059,8 @@ fn parity(display: &str) {
             .iter()
             .filter_map(|l| normalize(l))
             .collect();
-        let same = got.len() == want.len() && got.iter().zip(&want).all(|(a, b)| same_line(a, b));
+        let same =
+            got.len() == want.len() && got.iter().zip(&want).all(|(a, b)| same_line(a, b, display));
         if !same {
             wrong += 1;
             let commands: Vec<&String> = sent
@@ -880,30 +1074,46 @@ fn parity(display: &str) {
             );
         }
     }
-    // Docs/CONTRACT.md: the same answer on at least 99.5 % of the positions.
+    (compared, wrong)
+}
+
+/// Docs/CONTRACT.md: the same answer on at least 99.5 % of the positions.
+fn check_parity(display: &str) {
+    let (compared, wrong) = parity(display, false);
     assert!(
-        wrong * 200 <= records.len(),
-        "{wrong} of {} cases differ",
-        records.len()
+        wrong * 200 <= compared,
+        "{wrong} of {compared} cases differ"
     );
 }
 
 #[test]
 fn parity_standard() {
-    parity("standard");
+    check_parity("standard");
 }
 
 #[test]
 fn parity_chessbase() {
-    parity("chessbase");
+    check_parity("chessbase");
 }
 
 #[test]
 fn parity_nibbler() {
-    parity("nibbler");
+    check_parity("nibbler");
 }
 
 #[test]
-fn parity_full() {
-    parity("full");
+fn parity_full_display() {
+    check_parity("full");
+}
+
+/// The committed subset alone, strictly: every case identical within the tolerances.
+#[test]
+fn parity_subset() {
+    let mut bad = 0;
+    for d in ["standard", "chessbase", "nibbler", "full"] {
+        let (compared, wrong) = parity(d, true);
+        eprintln!("subset {d}: {wrong} of {compared} differ");
+        bad += wrong;
+    }
+    assert_eq!(bad, 0);
 }

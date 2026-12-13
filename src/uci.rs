@@ -50,6 +50,10 @@ const HEARTBEAT_AFTER: Duration = Duration::from_secs(1);
 const HEARTBEAT_POLL: Duration = Duration::from_millis(100);
 const STOP_POLL: Duration = Duration::from_millis(20);
 const MAX_THREADS: usize = 64;
+/// Longest wait for a search that was told to stop before the engine goes on
+/// without it (`join(timeout=3)` in the reference, plus the engine's own grace).
+const JOIN_GRACE: Duration = Duration::from_secs(5);
+static VERSION_WARNED: AtomicBool = AtomicBool::new(false);
 
 /// The frozen calibration and display lines of the level model, printed once
 /// after `uciok` (`level_calibration_lines`, `level_display_lines`): the
@@ -341,9 +345,11 @@ impl Options {
                     }
                 }
             }
-            "Move Evaluations" => match value.to_ascii_lowercase().as_str() {
-                "toby 2" | "true" => self.move_evals = true,
-                "off" | "false" => self.move_evals = false,
+            // The reference compares the names as they are; only the 2.0.1 check
+            // values `true` and `false` ignore the case.
+            "Move Evaluations" => match (value, value.to_ascii_lowercase().as_str()) {
+                ("Toby 2", _) | (_, "true") => self.move_evals = true,
+                ("Off", _) | (_, "false") => self.move_evals = false,
                 _ => {}
             },
             "Position Evaluation" => match value {
@@ -550,7 +556,14 @@ fn load_net(
     };
     match Net::load(dir, device, threads) {
         Err(NetError::Runtime { .. }) if choice == DeviceChoice::Gpu => {
-            notes.push("Toby 2: no supported GPU answered, network on the processor".to_string());
+            let what = if cfg!(target_os = "macos") {
+                "supported GPU"
+            } else {
+                "NVIDIA GPU"
+            };
+            notes.push(format!(
+                "Toby 2: no {what} answered, network on the processor"
+            ));
             (Net::load(dir, Device::Cpu, threads), Device::Cpu)
         }
         r => (r, device),
@@ -606,8 +619,11 @@ impl Loaded {
         } else {
             match Engines::launch(Path::new(&sf_path), threads) {
                 Ok(e) => {
+                    // Said once per process, not at each reload.
                     if let Some(w) = e.main.version_warning() {
-                        notes.push(hide(w));
+                        if !VERSION_WARNED.swap(true, Ordering::SeqCst) {
+                            notes.push(hide(w));
+                        }
                     }
                     Some(e)
                 }
@@ -795,6 +811,7 @@ impl Job {
             return "0000".to_string();
         };
         let Some(searcher) = self.loaded.searcher.as_ref() else {
+            self.out.line(&self.rating_line());
             return self.stockfish_only(&first.uci());
         };
         self.out.line(&self.rating_line());
@@ -876,9 +893,20 @@ impl Job {
         let best = ans.best_move().to_string();
         let dist = pairs(&ans.legal, ans.probabilities());
         let prior = pairs(&ans.legal, ans.prior_probabilities());
+        let wants = search::wants_children(settings, &self.go);
+        if let (true, Some(_), None, Some(e)) = (
+            wants && !self.stopped(),
+            &ans.values,
+            &ans.children,
+            &ans.children_error,
+        ) {
+            self.out.line(&format!(
+                "info string Toby 2: per-move W/D/L unavailable ({}): Move Evaluations Off for this move, the position's W/D/L from network B's head",
+                hide_paths(e, &self.loaded.path_refs())
+            ));
+        }
         self.out.line(&path_line(&ans.path));
         self.out.line(&timing_line(ans));
-        let wants = search::wants_children(settings, &self.go);
         if ans.values.is_none() {
             // Network alone: no Stockfish line, the position's W/D/L from the network.
             if wants {
@@ -916,10 +944,8 @@ impl Job {
                         .line(&children_timing_line(ans, c.prefetched, c.computed_after));
                     self.out.line(&self.evaluation_line(settings, ans));
                 }
-                (None, Some(e)) => self.out.line(&format!(
-                    "info string Toby 2: per-move W/D/L unavailable ({e}): Move Evaluations Off for this move, the position's W/D/L from network B's head"
-                )),
-                (None, None) => {}
+                // (the unavailable line came before the path line)
+                (None, _) => {}
             }
         }
         if self.stopped() {
@@ -1040,6 +1066,9 @@ impl Job {
             .as_deref()
             .unwrap_or("network B unavailable");
         self.out.line(&format!(
+            "info string Toby 2 unavailable ({why}): {FALLBACK_NOTE}"
+        ));
+        self.out.line(&format!(
             "info string Toby 2 unavailable ({why}): Stockfish's move answers (no Toby 1.0 in this Toby)"
         ));
         self.out.heart_stop();
@@ -1102,6 +1131,17 @@ fn level_lines(
 struct Running {
     stop: Arc<AtomicBool>,
     handle: JoinHandle<()>,
+    /// Set when the thread ends, however it ends.
+    done: Arc<AtomicBool>,
+}
+
+/// Raises its flag when dropped: the thread is over, even after a panic.
+struct DoneGuard(Arc<AtomicBool>);
+
+impl Drop for DoneGuard {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
 }
 
 struct Uci {
@@ -1147,23 +1187,45 @@ impl Uci {
 
     /// Stops the running search or level answer and waits for it: a new one
     /// never starts while the previous one runs.
+    /// The wait is bounded (`JOIN_GRACE`). A search that still runs then is
+    /// left behind with the engines it holds (a Stockfish that ignores `stop`
+    /// is killed by its own driver), and the next one loads engines again.
     fn stop_and_join(&mut self) {
-        if let Some(r) = self.running.take() {
-            r.stop.store(true, Ordering::SeqCst);
+        let Some(r) = self.running.take() else { return };
+        r.stop.store(true, Ordering::SeqCst);
+        let end = Instant::now() + JOIN_GRACE;
+        while !r.done.load(Ordering::SeqCst) && Instant::now() < end {
+            thread::sleep(STOP_POLL);
+        }
+        if r.done.load(Ordering::SeqCst) {
             let _ = r.handle.join();
+        } else {
+            eprintln!("a search ignored stop: left behind");
+            self.loaded = None;
         }
     }
 
-    fn spawn(&mut self, work: impl FnOnce(Arc<AtomicBool>) + Send + 'static) {
+    /// False: the thread could not start.
+    fn spawn(&mut self, work: impl FnOnce(Arc<AtomicBool>) + Send + 'static) -> bool {
         self.stop_and_join();
         let stop = Arc::new(AtomicBool::new(false));
         let own = Arc::clone(&stop);
+        let done = Arc::new(AtomicBool::new(false));
+        let guard = DoneGuard(Arc::clone(&done));
         match thread::Builder::new()
             .name("toby-search".to_string())
-            .spawn(move || work(own))
-        {
-            Ok(handle) => self.running = Some(Running { stop, handle }),
-            Err(e) => eprintln!("cannot start the search thread: {e}"),
+            .spawn(move || {
+                let _guard = guard;
+                work(own);
+            }) {
+            Ok(handle) => {
+                self.running = Some(Running { stop, handle, done });
+                true
+            }
+            Err(e) => {
+                eprintln!("cannot start the search thread: {e}");
+                false
+            }
         }
     }
 
@@ -1274,6 +1336,12 @@ impl Uci {
         };
         let loaded = self.ensure_loaded();
         self.out.heart_start();
+        let first = self
+            .game
+            .position()
+            .legal_moves()
+            .first()
+            .map_or_else(|| "0000".to_string(), |m| m.uci());
         let job = Job {
             out: Arc::clone(&self.out),
             loaded,
@@ -1283,10 +1351,14 @@ impl Uci {
             stop: Arc::new(AtomicBool::new(false)),
             started: Instant::now(),
         };
-        self.spawn(move |stop| {
+        let spawned = self.spawn(move |stop| {
             let job = Job { stop, ..job };
             job.run();
         });
+        if !spawned {
+            // An interface never waits for ever: a move, and no more heartbeat.
+            self.out.line(&format!("bestmove {first}"));
+        }
     }
 
     fn level(&mut self, tokens: &[&str]) {
@@ -1303,16 +1375,23 @@ impl Uci {
         }
         let loaded = self.ensure_loaded();
         let (out, game, cadence) = (Arc::clone(&self.out), self.game.clone(), self.opts.cadence);
-        self.spawn(move |stop| {
-            out.lines(&level_lines(&loaded, &game, &req, cadence, &stop));
-        });
+        let spawned = {
+            let out = Arc::clone(&out);
+            self.spawn(move |stop| {
+                out.lines(&level_lines(&loaded, &game, &req, cadence, &stop));
+            })
+        };
+        if !spawned {
+            out.lines(&level::error_lines("could not start"));
+        }
     }
 
     fn batch_end(&mut self) {
         let items = self.batch.take().unwrap_or_default();
         let loaded = self.ensure_loaded();
         let (out, cadence) = (Arc::clone(&self.out), self.opts.cadence);
-        self.spawn(move |stop| {
+        let ended = Arc::clone(&out);
+        let spawned = self.spawn(move |stop| {
             // Answers come in the order of the commands; once stopped, the
             // rest say so.
             for item in &items {
@@ -1327,6 +1406,9 @@ impl Uci {
             }
             out.line("info string toby batch end");
         });
+        if !spawned {
+            ended.line("info string toby batch end");
+        }
     }
 
     /// One line. False: `quit`.
