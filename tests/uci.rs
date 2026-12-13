@@ -771,6 +771,9 @@ fn records(display: &str) -> Vec<Value> {
             out.extend(read_jsonl(&set.join(format!("uci_{display}.jsonl"))));
         }
     }
+    // The committed subset is part of the full set: each case counts once.
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|r| seen.insert(r["id"].to_string()));
     out
 }
 
