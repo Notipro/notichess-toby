@@ -189,7 +189,19 @@ matrix products are slower than MKL's.
 
 ### macOS Apple Silicon (CPU, Metal)
 
-To be measured.
+MacBook with an Apple M4, the release executable (`notichess-toby-macos-aarch64`,
+built by the CI), 100 positions, medians. The Python reference does not run
+on macOS, so the port is measured alone; its parity is checked by
+`scripts/bench.py --reference`, which replays recorded cases against the
+reference's answers.
+
+| Measure | CPU | Metal |
+|---|---|---|
+| Parity with the reference, 100 cases | 100 % identical, same best move | 100 % identical, same best move |
+| First line, without Deepening | 0.053 s | 0.030 s |
+| Answer, without Deepening | 0.502 s | 0.370 s |
+| Peak memory | 1 636 MB | 1 414 MB |
+| Load | 1.1 s | 1.1 s |
 
 ## Tests and development
 
