@@ -15,7 +15,7 @@
 //!
 //! # API for the facade (lot 6)
 //!
-//! ```ignore
+//! ```text
 //! // A missing or broken level head does not stop the engine: the commands
 //! // answer with its reason, as the reference does.
 //! let service = LevelService::load(net.clone(), &models_dir, net_device).map_err(|e| e.to_string());
