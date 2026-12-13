@@ -186,11 +186,6 @@ pub enum SearchError {
     Thread,
     /// No W/D/L was computed for this child (an invariant broken).
     ChildMissing(String),
-    /// The policy graph gave this many logits for that many legal moves.
-    Logits {
-        got: usize,
-        legal: usize,
-    },
     /// `stop` came while the children ran.
     Stopped,
 }
@@ -205,9 +200,6 @@ impl fmt::Display for SearchError {
             SearchError::MissingValues(m) => write!(f, "Stockfish gave no value for {m:?}"),
             SearchError::Thread => write!(f, "a search thread failed"),
             SearchError::ChildMissing(u) => write!(f, "no W/D/L for the child after {u}"),
-            SearchError::Logits { got, legal } => {
-                write!(f, "network: {got} move logits for {legal} legal moves")
-            }
             SearchError::Stopped => write!(f, "stopped"),
         }
     }
@@ -452,9 +444,22 @@ impl Go {
 }
 
 /// `toby_uci.search`'s timer: sets `stop` when the budget runs out, for a
-/// budget of at least `TIMER_MIN_SECONDS`. Dropping it cancels it.
+/// budget of at least `TIMER_MIN_SECONDS`. Dropping it cancels it and waits
+/// for its thread: once dropped, it never writes `stop` (the facade reuses
+/// the flag for the next search).
 pub struct Timer {
-    _cancel: mpsc::Sender<()>,
+    cancel: Option<mpsc::Sender<()>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Drop for Timer {
+    fn drop(&mut self) {
+        // The thread's wait ends at once without its sender.
+        drop(self.cancel.take());
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
 }
 
 /// Starts the timer of a budget (None: no timer).
@@ -462,7 +467,7 @@ pub fn start_timer(budget: Option<f64>, stop: Arc<AtomicBool>) -> Option<Timer> 
     let seconds = budget.filter(|b| *b >= TIMER_MIN_SECONDS)?;
     let wait = Duration::try_from_secs_f64(seconds).unwrap_or(Duration::MAX);
     let (tx, rx) = mpsc::channel::<()>();
-    thread::Builder::new()
+    let thread = thread::Builder::new()
         .name("toby2-timer".to_string())
         .spawn(move || {
             if rx.recv_timeout(wait) == Err(RecvTimeoutError::Timeout) {
@@ -470,7 +475,10 @@ pub fn start_timer(budget: Option<f64>, stop: Arc<AtomicBool>) -> Option<Timer> 
             }
         })
         .ok()?;
-    Some(Timer { _cancel: tx })
+    Some(Timer {
+        cancel: Some(tx),
+        thread: Some(thread),
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -1038,23 +1046,60 @@ impl SfJob {
         }
     }
 
-    /// Pass 2 on a thread of its own (a speculation: errors give None).
+    /// Pass 2 on a thread of its own (a speculation: errors give None),
+    /// stopped by `cancel`.
     fn spawn_pass2(
         &self,
         engine: &Arc<Stockfish>,
         moves: Vec<String>,
         cancel: Arc<AtomicBool>,
-    ) -> Option<JoinHandle<Option<Values>>> {
-        let (job, engine) = (self.clone(), Arc::clone(engine));
+    ) -> Option<Speculation> {
+        let (job, engine, flag) = (self.clone(), Arc::clone(engine), Arc::clone(&cancel));
+        let (tx, result) = mpsc::channel();
         thread::Builder::new()
             .name("toby2-pass2".to_string())
             .spawn(move || {
-                engine
-                    .pass2(&job.position(), &moves, PASS2_NODES, &cancel)
+                let v = engine
+                    .pass2(&job.position(), &moves, PASS2_NODES, &flag)
                     .ok()
-                    .flatten()
+                    .flatten();
+                // Nobody listens to an abandoned speculation.
+                let _ = tx.send(v);
             })
-            .ok()
+            .ok()?;
+        Some(Speculation { cancel, result })
+    }
+}
+
+/// How often a wait for a speculation reads `stop`.
+const STOP_POLL: Duration = Duration::from_millis(5);
+
+/// A speculative pass 2 on another engine. Its search reads only `cancel`
+/// (the search's `stop` is not its own): whoever waits for it relays `stop`.
+struct Speculation {
+    cancel: Arc<AtomicBool>,
+    result: Receiver<Option<Values>>,
+}
+
+impl Speculation {
+    /// Its values; `stop` cancels it during the wait (then None).
+    fn wait(self, stop: &AtomicBool) -> Option<Values> {
+        loop {
+            if stop.load(Ordering::SeqCst) {
+                self.cancel.store(true, Ordering::SeqCst);
+            }
+            match self.result.recv_timeout(STOP_POLL) {
+                Ok(v) => return v,
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return None,
+            }
+        }
+    }
+
+    /// Stops it and waits until its engine is free.
+    fn stop(self) {
+        self.cancel.store(true, Ordering::SeqCst);
+        let _ = self.result.recv();
     }
 }
 
@@ -1064,7 +1109,7 @@ struct Spec3 {
     guess: Option<Vec<String>>,
     last: Option<Values>,
     target: Option<Vec<String>>,
-    run: Option<(Arc<AtomicBool>, JoinHandle<Option<Values>>)>,
+    run: Option<Speculation>,
     starts: u32,
 }
 
@@ -1101,34 +1146,31 @@ fn spec3_update(
     if st.target.as_ref() == Some(&list) {
         return;
     }
-    if let Some((cancel, h)) = st.run.take() {
-        cancel.store(true, Ordering::SeqCst);
-        let _ = h.join();
+    if let Some(run) = st.run.take() {
+        run.stop();
     }
     let cancel = Arc::new(AtomicBool::new(false));
-    if let Some(h) = job.spawn_pass2(&shared.0, list.clone(), Arc::clone(&cancel)) {
-        st.run = Some((cancel, h));
+    if let Some(run) = job.spawn_pass2(&shared.0, list.clone(), cancel) {
+        st.run = Some(run);
         st.target = Some(list);
         st.starts += 1;
     }
 }
 
-/// The third engine's values when its list is `cands`.
-fn spec3_take(shared: &Spec3Shared, cands: &[String]) -> Option<Values> {
+/// The third engine's values when its list is `cands`; `stop` cancels it.
+fn spec3_take(shared: &Spec3Shared, cands: &[String], stop: &AtomicBool) -> Option<Values> {
     let mut st = shared.1.lock().ok()?;
     if st.target.as_deref() != Some(cands) {
         return None;
     }
-    let (_, h) = st.run.take()?;
-    h.join().ok().flatten()
+    st.run.take()?.wait(stop)
 }
 
 /// Stops an obsolete speculation, so the third engine is free.
 fn spec3_stop(shared: &Spec3Shared) {
     if let Ok(mut st) = shared.1.lock() {
-        if let Some((cancel, h)) = st.run.take() {
-            cancel.store(true, Ordering::SeqCst);
-            let _ = h.join();
+        if let Some(run) = st.run.take() {
+            run.stop();
         }
     }
 }
@@ -1189,14 +1231,8 @@ fn heads(
     let idx: Vec<i64> = enc.entries.iter().map(|e| e.idx).collect();
     let sqf: Vec<i64> = enc.entries.iter().map(|e| e.sqf).collect();
     let sqt: Vec<i64> = enc.entries.iter().map(|e| e.sqt).collect();
+    // `policy` checks that it gives one logit per entry, one per legal move.
     let out = net.policy(tokens, 0, &idx, &sqf, &sqt, fr, summ)?;
-    // Every later step indexes the legal moves by the logits' positions.
-    if out.logits.len() != enc.uci.len() {
-        return Err(SearchError::Logits {
-            got: out.logits.len(),
-            legal: enc.uci.len(),
-        });
-    }
     Ok((log_softmax(&out.logits), softmax3(out.wdl)))
 }
 
@@ -1207,7 +1243,7 @@ struct Body {
     tokens: Arc<Tokens>,
     masked_logp: Vec<f32>,
     guess: Vec<String>,
-    spec: Option<JoinHandle<Option<Values>>>,
+    spec: Option<Speculation>,
     timings: Vec<(&'static str, f64)>,
 }
 
@@ -1270,7 +1306,7 @@ enum Pass2 {
 fn extension(
     main: &Stockfish,
     job: &SfJob,
-    spec: Option<JoinHandle<Option<Values>>>,
+    spec: Option<Speculation>,
     spec3: Option<&Spec3Shared>,
     guess: &[String],
     cands: &[String],
@@ -1281,11 +1317,11 @@ fn extension(
     }
     let mut ext = spec
         .filter(|_| cands == guess)
-        .and_then(|h| h.join().ok().flatten());
+        .and_then(|s| s.wait(&job.stop));
     tm.push(("spec_used", if ext.is_some() { 1.0 } else { 0.0 }));
     if ext.is_none() {
         if let Some(s3) = spec3 {
-            ext = spec3_take(s3, cands);
+            ext = spec3_take(s3, cands, &job.stop);
             tm.push(("spec3_used", if ext.is_some() { 1.0 } else { 0.0 }));
         }
     }
@@ -1316,12 +1352,26 @@ impl Prefetch {
 }
 
 /// A search with values and its children's prefetch.
-type Valued = (Answer, Option<Receiver<Prefetch>>);
+type Valued = (Answer, Option<PrefetchRun>);
+
+/// The children's prefetch on its thread. Dropping it stops the thread at its
+/// next batch: a search that ends without the children (stopped, failed)
+/// leaves no work behind.
+struct PrefetchRun {
+    result: Receiver<Prefetch>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Drop for PrefetchRun {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::SeqCst);
+    }
+}
 
 /// `T2Children.on_base` on a thread of its own: B's heads on the pass-1
 /// values, their `child_set` (plus Stockfish's best move), those children's
-/// W/D/L, sent on the channel. A stopped search drops the channel; the thread
-/// then ends at its next batch. None: the thread could not start.
+/// W/D/L, sent on the channel. `stop`, or the handle dropped, ends the thread
+/// at its next batch. None: the thread could not start.
 fn spawn_prefetch(
     net: &Arc<Net>,
     game: &Game,
@@ -1329,8 +1379,9 @@ fn spawn_prefetch(
     base: &Values,
     ctx: &Context,
     stop: &Arc<AtomicBool>,
-) -> Option<Receiver<Prefetch>> {
-    let (net, game, enc, tokens, base, ctx, stop) = (
+) -> Option<PrefetchRun> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (net, game, enc, tokens, base, ctx, stop, own) = (
         Arc::clone(net),
         game.clone(),
         Arc::clone(&body.enc),
@@ -1338,8 +1389,9 @@ fn spawn_prefetch(
         base.clone(),
         *ctx,
         Arc::clone(stop),
+        Arc::clone(&cancel),
     );
-    let (tx, rx) = mpsc::channel();
+    let (tx, result) = mpsc::channel();
     thread::Builder::new()
         .name("toby2-children".to_string())
         .spawn(move || {
@@ -1351,7 +1403,8 @@ fn spawn_prefetch(
                 let (lp, _) = heads(&net, &tokens, &enc, &fr, &summ)?;
                 let extra_moves: Vec<&str> = best_valued(&base).into_iter().collect();
                 let moves = child_set(&enc.uci, &lp, &extra_moves);
-                children_wdl(&net, &game, &moves, &ctx.child(), &[], &stop)
+                let halt = || stop.load(Ordering::SeqCst) || own.load(Ordering::SeqCst);
+                children_wdl(&net, &game, &moves, &ctx.child(), &[], &halt)
             };
             let (got, error) = match run() {
                 Ok(got) => (got, None),
@@ -1366,19 +1419,19 @@ fn spawn_prefetch(
             let _ = tx.send(p);
         })
         .ok()?;
-    Some(rx)
+    Some(PrefetchRun { result, cancel })
 }
 
 /// `Toby2Net.child_wdl` on the moves of `moves` that neither end the game
 /// nor are in `have`: (W, D, L) of the root mover, batches of `CHILD_BATCH`.
-/// `stop` is read before each batch.
+/// `halt` is read before each batch (then `SearchError::Stopped`).
 fn children_wdl(
     net: &Net,
     game: &Game,
     moves: &[String],
     ctx_child: &Context,
     have: &[(String, [f64; 3])],
-    stop: &AtomicBool,
+    halt: &dyn Fn() -> bool,
 ) -> Result<Vec<(String, [f64; 3])>, SearchError> {
     let position = game.position();
     let legal = position.legal_moves();
@@ -1394,7 +1447,7 @@ fn children_wdl(
     let extra = ctx_child.inputs();
     let mut out = Vec::with_capacity(todo.len());
     for part in todo.chunks(CHILD_BATCH) {
-        if stop.load(Ordering::SeqCst) {
+        if halt() {
             return Err(SearchError::Stopped);
         }
         let n = part.len();
@@ -1692,7 +1745,7 @@ impl Searcher {
         game: &Game,
         ans: &Answer,
         ctx: &Context,
-        prefetch: Option<Receiver<Prefetch>>,
+        prefetch: Option<PrefetchRun>,
         stop: &AtomicBool,
         tm: &mut Vec<(&'static str, f64)>,
     ) -> Result<Children, SearchError> {
@@ -1702,7 +1755,7 @@ impl Searcher {
             .ok_or_else(|| SearchError::MissingValues(Vec::new()))?;
         let tw = Instant::now();
         // The prefetch reads `stop` between its batches: the wait ends with it.
-        let pre = match prefetch.map(|rx| rx.recv()) {
+        let pre = match prefetch.as_ref().map(|p| p.result.recv()) {
             None => Prefetch::none(None),
             Some(Ok(p)) => p,
             // The thread ended without its answer (a panic): every move is computed now.
@@ -1711,7 +1764,8 @@ impl Searcher {
         tm.push(("children_wait", secs(tw)));
         tm.push(("children_prefetch", pre.seconds));
         let moves = final_child_moves(&ans.legal, &ans.logp, values);
-        let after = children_wdl(&self.net, game, &moves, &ctx.child(), &pre.got, stop)?;
+        let halt = || stop.load(Ordering::SeqCst);
+        let after = children_wdl(&self.net, game, &moves, &ctx.child(), &pre.got, &halt)?;
         let position = game.position();
         let legal = position.legal_moves();
         let mut raw = Vec::with_capacity(moves.len());
