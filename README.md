@@ -53,7 +53,7 @@ The release `model-toby2-b` holds the converted network:
 Download them into one folder and check them:
 
 ```
-gh release download model-toby2-b --repo <owner>/notichess-toby --dir models
+gh release download model-toby2-b --repo Notipro/notichess-toby --dir models
 cd models && shasum -a 256 -c SHA256SUMS    # sha256sum -c SHA256SUMS on Linux
 ```
 
@@ -111,8 +111,9 @@ values of the rating sources and time controls). The option `Rating` of Toby 2
 is removed: it is answered, not stored; use `White Rating` and `Black Rating`.
 
 `Network Device`: `GPU` is CUDA on Linux and Windows and Metal on macOS. `Auto`
-takes the graphics card when the build and the machine have one, else the
-processor, and says so.
+(the default) is the processor, for results that do not depend on the
+machine; ask for the graphics card with `GPU` (or `Metal`). When the GPU
+runtime does not answer, the network runs on the processor and says so.
 
 `Network Threads`: at 0, network B runs on the cores left free by the engines,
 the usable cores minus 2 and at most 8 (never fewer than B's own threads: 2

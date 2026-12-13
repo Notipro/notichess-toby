@@ -19,4 +19,5 @@ Iglesias.
 - Stockfish 19: GPL-3.0, started as a separate program, not included.
 - Crates built into the executables: `THIRD-PARTY-NOTICES`.
 - Move order and SAN notation: reproduce the behavior of python-chess
-  (https://github.com/niklasf/python-chess), which the reference uses.
+  (https://github.com/niklasf/python-chess, GPL-3.0-or-later), which the
+  reference uses.
