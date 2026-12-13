@@ -75,6 +75,8 @@ pub const START_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const READY_TIMEOUT: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(50);
+/// How long an engine may take to answer `stop` before it is killed.
+const STOP_GRACE: Duration = Duration::from_secs(3);
 /// Stockfish accepts at most 256 lines; a larger rank is a corrupt line.
 const MAX_RANK: u32 = 1024;
 #[cfg(windows)]
@@ -1347,21 +1349,29 @@ fn drive(
     for line in &plan.post {
         io.send(line)?;
     }
-    let mut stopped = false;
+    let mut stopped: Option<Instant> = None;
     loop {
-        if !stopped && cancel.load(Ordering::Relaxed) {
+        if stopped.is_none() && cancel.load(Ordering::Relaxed) {
             io.send("stop")?;
-            stopped = true;
+            stopped = Some(Instant::now());
+        }
+        // An engine that ignores `stop` is killed: its next `bestmove` would be
+        // read by the next search, and the caller would wait for ever.
+        if stopped.is_some_and(|t| t.elapsed() > STOP_GRACE) {
+            let _ = io.child.kill();
+            return Err(StockfishError::Protocol(
+                "the engine ignored stop".to_string(),
+            ));
         }
         let Some(line) = io.recv(POLL)? else {
             continue;
         };
         if let Some(rest) = info_rest(&line) {
-            if !stopped {
+            if stopped.is_none() {
                 on_info(rest);
             }
         } else if line.trim_start().starts_with("bestmove") {
-            return Ok(stopped);
+            return Ok(stopped.is_some());
         }
     }
 }
