@@ -929,23 +929,20 @@ impl Job {
         }
         let mut evals: Vec<(String, (f64, f64))> = Vec::new();
         if wants && !self.stopped() {
-            match (&ans.children, &ans.children_error) {
-                (Some(c), _) => {
-                    if settings.move_evals && self.go.budget.is_none() {
-                        evals = c
-                            .moves
-                            .iter()
-                            .cloned()
-                            .zip(c.evals.iter().copied())
-                            .collect();
-                        shown.show_all(c.moves.iter());
-                    }
-                    self.out
-                        .line(&children_timing_line(ans, c.prefetched, c.computed_after));
-                    self.out.line(&self.evaluation_line(settings, ans));
+            // (without children, the unavailable line came before the path line)
+            if let Some(c) = &ans.children {
+                if settings.move_evals && self.go.budget.is_none() {
+                    evals = c
+                        .moves
+                        .iter()
+                        .cloned()
+                        .zip(c.evals.iter().copied())
+                        .collect();
+                    shown.show_all(c.moves.iter());
                 }
-                // (the unavailable line came before the path line)
-                (None, _) => {}
+                self.out
+                    .line(&children_timing_line(ans, c.prefetched, c.computed_after));
+                self.out.line(&self.evaluation_line(settings, ans));
             }
         }
         if self.stopped() {
