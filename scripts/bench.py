@@ -68,6 +68,14 @@ def is_deepened(line):
     return line.startswith(("info string toby deepened", "info string toby deepening stopped"))
 
 
+def device_of_path(line):
+    """`device` of an `info string toby path {...}` line (the port says cpu, cuda or metal; the reference, cpu)."""
+    try:
+        return json.loads(line[len("info string toby path"):]).get("device")
+    except ValueError:
+        return None
+
+
 def percentile(values, p):
     """Nearest rank."""
     s = sorted(values)
@@ -155,7 +163,7 @@ class Engine:
         end = time.perf_counter() + self.timeout
         t0 = time.perf_counter()
         self.send("go infinite" if deepening else f"go movetime {LONG_MOVETIME_MS}")
-        first = answer = None
+        first = answer = device = None
         stopped = False
         while True:
             left = end - time.perf_counter()
@@ -167,12 +175,14 @@ class Engine:
                 continue
             if line is None:
                 raise BenchError(f"{self.name}: engine exited (code {self.p.poll()}) on {case['id']}")
+            if line.startswith("info string toby path"):
+                device = device_of_path(line)
             if line.startswith("bestmove"):
                 if answer is None:
                     answer = ts
                 parts = line.split()
                 return {"first_s": None if first is None else first - t0, "answer_s": answer - t0,
-                        "best_s": ts - t0, "move": parts[1] if len(parts) > 1 else None}
+                        "best_s": ts - t0, "move": parts[1] if len(parts) > 1 else None, "device": device}
             if first is None and not is_header(line) and line.startswith("info"):
                 first = ts
             if answer is None and is_answer(line):
@@ -245,9 +255,9 @@ def pick_positions(fixtures, n, seed):
 
 
 # ------------------------------------------------------------------------------------------------ run
-def parse_engines(specs):
-    default = {"python": "python3 /opt/toby/toby_uci.py",
-               "rust": str(Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "release" / "notichess-toby")}
+def parse_engines(specs, device="cpu"):
+    target = str(Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))) + ("-gpu" if device == "gpu" else "")
+    default = {"python": "python3 /opt/toby/toby_uci.py", "rust": str(Path(target) / "release" / "notichess-toby")}
     out = {}
     for s in specs or list(default):
         name, _, cmd = s.partition("=")
@@ -274,15 +284,20 @@ def say(msg):
 
 
 def run(a):
-    cmds = parse_engines(a.engine)
+    cmds = parse_engines(a.engine, a.device)
     notes = []
     if a.device == "gpu" and "python" in cmds:
         del cmds["python"]
         notes.append("device gpu: the reference is not measured (its torch is CPU only); the port alone")
     if a.build:
-        say("cargo build --release --locked")
-        r = subprocess.run(["cargo", "build", "--release", "--locked"], cwd=ROOT)
-        if r.returncode:
+        cmd, benv = ["cargo", "build", "--release", "--locked"], os.environ.copy()
+        if a.device == "gpu":   # a binary without the GPU runtime falls back to the CPU: its own target folder
+            cmd += ["--features", "metal" if sys.platform == "darwin" else "cuda"]
+            benv["CARGO_TARGET_DIR"] = str(Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))) + "-gpu"
+            if "rust" in cmds:   # the default binary is the one just built
+                notes.append(f"gpu build in {benv['CARGO_TARGET_DIR']}")
+        say(" ".join(cmd))
+        if subprocess.run(cmd, cwd=ROOT, env=benv).returncode:
             raise BenchError("cargo build failed")
     cases = pick_positions(find_fixtures(a.fixtures), a.positions + a.warmup, a.seed)
     if len(cases) < a.positions + a.warmup:
@@ -314,6 +329,13 @@ def run(a):
                 r = engines[name].search(c, a.deepening == "on")
                 if i == 0:
                     res["engines"][name]["first_go_s"] = r["best_s"]
+                if r["device"]:
+                    res["engines"][name]["device"] = r["device"]
+        for name, e in res["engines"].items():   # what the engine really ran on, said by its own path line
+            say(f"device {name}: {e.get('device')}")
+            if a.device == "gpu" and e.get("device") in (None, "cpu"):
+                raise BenchError(f"{name}: --device gpu ran on {e.get('device') or 'an unknown device'}: "
+                                 "binary without the cuda or metal feature, or no GPU runtime")
         for k, c in enumerate(cases, 1):
             order = list(engines) if (k - 1) % 2 == 0 else list(engines)[::-1]
             row = {"id": c["id"], "phase": c["phase"], "order": order, "results": {}}
@@ -389,6 +411,7 @@ def table(res):
         out += f"\nNote: {n}"
     if res["error"]:
         out += f"\nERROR (partial results): {res['error']}"
+    out += "\nDevice really used: " + ", ".join(f"{n} {eng[n].get('device', '?')}" for n in names) + "."
     src = {eng[n].get("peak_source") for n in names if eng[n].get("peak_source")}
     if src:
         out += f"\nMemory source: {', '.join(sorted(src))} (the engine process alone, Stockfish children not counted)."
@@ -404,6 +427,7 @@ def self_test():
     assert is_header("info string Toby 2: rating 1500 (FIDE)") and not is_header("info depth 1 score cp 1")
     assert is_answer("info string Toby: Qb2 31.5%") and not is_answer("info string Toby (provisional): Qb2")
     assert is_answer("info string Toby 2 unavailable (x)") and is_deepened("info string toby deepened")
+    assert device_of_path('info string toby path {"device":"cuda","dtype":"fp32"}') == "cuda" and device_of_path("info string toby path x") is None
     assert position_line(START_FEN, ["e2e4"]) == "position startpos moves e2e4"
     with tempfile.TemporaryDirectory() as d:
         (Path(d) / "e2e").mkdir()
