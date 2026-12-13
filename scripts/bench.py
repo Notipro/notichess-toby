@@ -315,9 +315,6 @@ def build_binary(a, cmds, notes):
 def run(a):
     cmds = parse_engines(a.engine, a.device)
     notes = []
-    if a.device == "gpu" and "python" in cmds:
-        del cmds["python"]
-        notes.append("device gpu: the reference is not measured (its torch is CPU only); the port alone")
     build_binary(a, cmds, notes)
     cases = pick_positions(find_fixtures(a.fixtures), a.positions + a.warmup, a.seed)
     if len(cases) < a.positions + a.warmup:
