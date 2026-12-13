@@ -612,7 +612,8 @@ impl Loaded {
                 Device::Cpu,
             )
         } else {
-            load_net(Path::new(&models), opts.device, threads, &mut notes)
+            let cpu = search::cpu_threads(opts.threads);
+            load_net(Path::new(&models), opts.device, cpu, &mut notes)
         };
         let engines = if sf_path.is_empty() {
             None

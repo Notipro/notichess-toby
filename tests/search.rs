@@ -1198,6 +1198,100 @@ fn line_key(v: &Value) -> (bool, String) {
     }
 }
 
+/// `t2_child_threads`: the usable cores but two, at most 8, never fewer than
+/// B's threads; `TOBY2_CHILD_THREADS` (0: automatic) replaces the cores'
+/// count, never B's floor.
+#[test]
+fn child_threads_follow_the_reference() {
+    for (net, cores, forced, want) in [
+        (2, 8, None, 6),
+        (2, 16, None, 8),
+        (2, 4, None, 2),
+        (1, 2, None, 1),
+        (4, 5, None, 4),
+        (2, 8, Some(12), 12),
+        (2, 8, Some(1), 2),
+        (2, 8, Some(0), 6),
+    ] {
+        assert_eq!(
+            search::child_threads(net, cores, forced),
+            want,
+            "B {net}, {cores} cores, forced {forced:?}"
+        );
+    }
+}
+
+/// B's threads: an explicit Network Threads as it is; automatic, the child
+/// batches' count from the reference's.
+#[test]
+fn cpu_threads_follow_the_child_batches() {
+    assert_eq!(search::cpu_threads(3), 3);
+    if std::env::var_os(search::CHILD_THREADS_ENV).is_none() {
+        let cores = search::usable_cores();
+        let want = search::child_threads(search::network_threads(0), cores, None);
+        assert_eq!(search::cpu_threads(0), want);
+    }
+}
+
+/// A search with the per-move W/D/L runs its child batches, the prefetch's
+/// and those after the search, on the searcher's child threads, from a pool
+/// made at load.
+#[test]
+fn child_batches_run_on_the_child_threads() {
+    let require = std::env::var("TOBY_REQUIRE_MODEL").as_deref() == Ok("1");
+    let (Some(models), Some(sf)) = (
+        std::env::var_os("TOBY_MODELS"),
+        std::env::var_os("STOCKFISH"),
+    ) else {
+        assert!(
+            !require,
+            "TOBY_REQUIRE_MODEL=1 but TOBY_MODELS or STOCKFISH is not set"
+        );
+        eprintln!("skipped: TOBY_MODELS or STOCKFISH not set");
+        return;
+    };
+    // B on the reference's 2 threads: the child batches' count differs.
+    let threads = search::network_threads(0);
+    let net = Arc::new(Net::load(Path::new(&models), Device::Cpu, threads).expect("network"));
+    let engines = Engines::launch(Path::new(&sf), threads).expect("Stockfish");
+    let searcher = Searcher::new(Arc::clone(&net), Some(engines), Vec::new());
+    let k = searcher.child_threads().min(search::usable_cores());
+    let loaded = net.pools();
+    let game = common::game_of(&serde_json::json!({"root_fen": "startpos", "moves": []}));
+    let settings = Settings {
+        white_rating: 1500,
+        black_rating: 1500,
+        source: RatingSource::Fide,
+        cadence: Cadence::Classical,
+        base: None,
+        increment: None,
+        move_evals: true,
+        position_eval: PositionEval::Network,
+        deepening: false,
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let answer = searcher
+        .search(&game, &settings, &Go::default(), &stop)
+        .expect("search")
+        .expect("an answer");
+    let c = answer.children.expect("the per-move W/D/L");
+    eprintln!(
+        "B on {} threads, child batches on {k}: pools {loaded:?} at load, {:?} after; \
+         prefetch on {} threads ({} children), after the search on {} ({})",
+        net.threads(),
+        net.pools(),
+        c.prefetch_threads,
+        c.prefetched,
+        c.after_threads,
+        c.computed_after
+    );
+    assert!(c.prefetched > 0, "no prefetch batch");
+    assert_eq!(c.prefetch_threads, k, "the prefetch's batches");
+    assert_eq!(c.after_threads, k, "the batches after the search");
+    assert!(k == 1 || loaded.contains(&k), "no pool of {k} at load");
+    assert_eq!(net.pools(), loaded, "a pool made during the search");
+}
+
 fn env_number(k: &str) -> Option<usize> {
     std::env::var(k).ok().and_then(|v| v.parse().ok())
 }
@@ -1225,8 +1319,10 @@ fn end_to_end() {
         eprintln!("skipped: TOBY_MODELS or STOCKFISH not set");
         return;
     };
+    // The front end's counts: B on `cpu_threads`, the engines' rule on the reference's.
     let threads = search::network_threads(0);
-    let net = Arc::new(Net::load(Path::new(&models), Device::Cpu, threads).expect("network"));
+    let cpu = search::cpu_threads(0);
+    let net = Arc::new(Net::load(Path::new(&models), Device::Cpu, cpu).expect("network"));
     let cases = cases();
     let dumps = by_id("dump.jsonl");
     let every = env_number("TOBY_E2E_EVERY").unwrap_or(1).max(1);
@@ -1249,7 +1345,7 @@ fn end_to_end() {
         .unwrap_or_default();
     let engines = Engines::launch(Path::new(&sf), threads).expect("Stockfish");
     eprintln!(
-        "end to end: {} cases, network threads {threads}, second engine {}, third engine {}",
+        "end to end: {} cases, network threads {cpu}, second engine {}, third engine {}",
         ids.len(),
         engines.spec.is_some(),
         engines.spec3.is_some()

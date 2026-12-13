@@ -116,6 +116,20 @@ impl Net {
                   sqt: &[i64], fr: &[f32], summ: &[f32; 6]) -> Result<PolicyOut, NetError>;
     /// Value head on every position of `tokens`; `summ`: batch * 6.
     pub fn value(&self, tokens: &Tokens, summ: &[f32]) -> Result<Vec<[f32; 3]>, NetError>;
+    /// B's threads on the processor, the count of every pass above.
+    pub fn threads(&self) -> usize;
+    /// `body` and `value` on `threads` threads of the processor (the child
+    /// batches', `t2_child_threads`); a GPU ignores it.
+    pub fn body_on(&self, planes: &[f32], extra: &[f32], batch: usize,
+                   threads: usize) -> Result<Tokens, NetError>;
+    pub fn value_on(&self, tokens: &Tokens, summ: &[f32], threads: usize)
+                    -> Result<Vec<[f32; 3]>, NetError>;
+    /// Thread counts of the processor pools made so far.
+    pub fn pools(&self) -> Vec<usize>;
+    /// Makes the pool of `threads` threads now (the child batches', at load).
+    pub fn prepare_pool(&self, threads: usize);
+    /// `f` with tract's executor of `threads` threads installed.
+    pub fn on_threads<R>(&self, threads: usize, f: impl FnOnce() -> R) -> R;
 }
 ```
 
@@ -276,7 +290,8 @@ tract 0.23.10) and fixed at about twice the CPU maxima:
 CUDA stays about ten times closer to PyTorch than tract on CPU on the same
 graphs, so the graphs and the host code are right; the CPU gap most likely
 comes from tract's summation order (not proven). A batch of 32 equals single
-passes to the bit on CPU, and two threads equal one.
+passes to the bit on CPU, two threads equal one, and so does a pass on any
+thread count.
 
 ## Tests
 

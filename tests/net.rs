@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Network B: parity with the reference heads and children (`net.jsonl`),
-//! a batch of 32 against single passes, two threads at once, input and load
-//! errors.
+//! a batch of 32 against single passes, two threads at once, thread counts,
+//! input and load errors.
 //!
 //! The network tests need the converted models in `$TOBY_MODELS`; without
 //! them they are skipped with a message, unless `TOBY_REQUIRE_MODEL=1`. With
@@ -562,6 +562,55 @@ fn two_threads_at_once() {
     }
     gaps.print("two threads against one");
     assert!(gaps.failures.is_empty(), "{:#?}", gaps.failures);
+}
+
+/// A child batch on one thread, two, three or six (`body_on`, `value_on`)
+/// gives the same numbers to the bit on the CPU, each count on a pool of
+/// that many threads.
+#[test]
+fn thread_counts_give_the_same_numbers() {
+    let Some(net) = net() else { return };
+    if DEVICE != Device::Cpu {
+        eprintln!("skipped: a GPU ignores the thread count");
+        return;
+    }
+    let all = positions();
+    let batch = &all[..CHILD_BATCH];
+    let planes: Vec<f32> = batch
+        .iter()
+        .flat_map(|p| f32s_b64(&p.encoding["planes_b64"]))
+        .collect();
+    let extra: Vec<f32> = batch
+        .iter()
+        .flat_map(|p| f32s(&p.encoding["extra"]))
+        .collect();
+    let summ: Vec<f32> = batch
+        .iter()
+        .flat_map(|p| f32s(&p.net["masked"]["summ"]))
+        .collect();
+    let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<u32>>();
+    let pass = |threads: usize| {
+        let tokens = net
+            .body_on(&planes, &extra, CHILD_BATCH, threads)
+            .expect("body");
+        let wdl = net.value_on(&tokens, &summ, threads).expect("value");
+        (bits(tokens.data()), bits(wdl.as_flattened()))
+    };
+    let one = pass(1);
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    for threads in [2, 3, 6] {
+        let started = Instant::now();
+        assert!(pass(threads) == one, "{threads} threads differ from one");
+        eprintln!(
+            "batch of {CHILD_BATCH} on {threads} threads: {:.1} ms",
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+        let (n, pools) = (threads.min(cores), net.pools());
+        assert!(
+            n == 1 || pools.contains(&n),
+            "no pool of {n} threads: {pools:?}"
+        );
+    }
 }
 
 /// Inputs of the wrong size or outside the graphs' domain are errors, never
