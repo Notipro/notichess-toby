@@ -66,6 +66,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use tract_onnx::prelude::multithread::current_executor_threads;
+
 use crate::board::{Color, Game, Move, Position};
 use crate::dump;
 use crate::encoding::{self, Cadence, Context};
@@ -254,6 +256,10 @@ pub struct Children {
     pub computed_after: usize,
     /// Why the prefetch failed (its moves were computed after the search).
     pub prefetch_error: Option<String>,
+    /// Threads tract saw in the child batches of the prefetch and of those
+    /// after the search (0: no prefetch).
+    pub prefetch_threads: usize,
+    pub after_threads: usize,
 }
 
 impl Children {
@@ -817,6 +823,8 @@ pub fn summarize_children(
         prefetched: 0,
         computed_after: 0,
         prefetch_error: None,
+        prefetch_threads: 0,
+        after_threads: 0,
     }
 }
 
@@ -1371,6 +1379,8 @@ struct Prefetch {
     got: Vec<(String, [f64; 3])>,
     error: Option<String>,
     seconds: f64,
+    /// Threads tract saw in its batches (0: none ran).
+    threads: usize,
 }
 
 impl Prefetch {
@@ -1379,6 +1389,7 @@ impl Prefetch {
             got: Vec::new(),
             error,
             seconds: 0.0,
+            threads: 0,
         }
     }
 }
@@ -1429,7 +1440,7 @@ fn spawn_prefetch(
         .name("toby2-children".to_string())
         .spawn(move || {
             let t = Instant::now();
-            let run = || -> Result<Vec<(String, [f64; 3])>, SearchError> {
+            let run = || -> Result<ChildWdl, SearchError> {
                 let extra = ctx.inputs();
                 let v = aligned(&base, &enc.uci)?;
                 let (fr, summ) = value_features(v.len(), Some(&v), ctx.elo, &extra[..N_RATING]);
@@ -1439,14 +1450,15 @@ fn spawn_prefetch(
                 let halt = || stop.load(Ordering::SeqCst) || own.load(Ordering::SeqCst);
                 children_wdl(&net, &game, &moves, &ctx.child(), &[], threads, &halt)
             };
-            let (got, error) = match run() {
-                Ok(got) => (got, None),
-                Err(e) => (Vec::new(), Some(e.to_string())),
+            let ((got, threads), error) = match run() {
+                Ok(done) => (done, None),
+                Err(e) => ((Vec::new(), 0), Some(e.to_string())),
             };
             let p = Prefetch {
                 got,
                 error,
                 seconds: secs(t),
+                threads,
             };
             // Nobody listens when the search is over: nothing to do then.
             let _ = tx.send(p);
@@ -1457,8 +1469,8 @@ fn spawn_prefetch(
 
 /// `Toby2Net.child_wdl` on the moves of `moves` that neither end the game
 /// nor are in `have`: (W, D, L) of the root mover, batches of `CHILD_BATCH`
-/// on `threads` threads of the processor. `halt` is read before each batch
-/// (then `SearchError::Stopped`).
+/// on `threads` threads of the processor, and the thread count tract sees
+/// there. `halt` is read before each batch (then `SearchError::Stopped`).
 fn children_wdl(
     net: &Net,
     game: &Game,
@@ -1467,7 +1479,7 @@ fn children_wdl(
     have: &[(String, [f64; 3])],
     threads: usize,
     halt: &dyn Fn() -> bool,
-) -> Result<Vec<(String, [f64; 3])>, SearchError> {
+) -> Result<ChildWdl, SearchError> {
     let position = game.position();
     let legal = position.legal_moves();
     let todo: Vec<(&String, Move)> = moves
@@ -1499,8 +1511,11 @@ fn children_wdl(
             out.push(((*u).clone(), softmax3(row).map(f64::from)));
         }
     }
-    Ok(out)
+    Ok((out, net.on_threads(threads, current_executor_threads)))
 }
+
+/// The children's (W, D, L) and the threads of their batches.
+type ChildWdl = (Vec<(String, [f64; 3])>, usize);
 
 /// Network B with Stockfish's values (or alone), the children, Deepening and
 /// the fallbacks of one engine process.
@@ -1522,6 +1537,8 @@ impl Searcher {
     /// the child batches' threads `TOBY2_CHILD_THREADS`'s.
     pub fn new(net: Arc<Net>, engines: Option<Engines>, label: Vec<(String, String)>) -> Searcher {
         let child_threads = child_threads(net.threads(), usable_cores(), child_threads_from_env());
+        // At load: a pool that cannot start says so now, never in a search.
+        net.prepare_pool(child_threads);
         Searcher {
             net,
             engines,
@@ -1810,7 +1827,7 @@ impl Searcher {
         tm.push(("children_prefetch", pre.seconds));
         let moves = final_child_moves(&ans.legal, &ans.logp, values);
         let halt = || stop.load(Ordering::SeqCst);
-        let after = children_wdl(
+        let (after, after_threads) = children_wdl(
             &self.net,
             game,
             &moves,
@@ -1852,6 +1869,8 @@ impl Searcher {
         c.prefetched = pre.got.len();
         c.computed_after = after.len();
         c.prefetch_error = pre.error;
+        c.prefetch_threads = pre.threads;
+        c.after_threads = after_threads;
         Ok(c)
     }
 

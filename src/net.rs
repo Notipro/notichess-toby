@@ -18,8 +18,10 @@ use std::fmt;
 use std::fs::File;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
+use rayon::ThreadPoolBuilder;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tract_onnx::prelude::multithread::{multithread_tract_scope, Executor};
@@ -219,14 +221,11 @@ pub struct Net {
     meta: NetMeta,
     /// The models folder, hidden from the messages.
     dir: PathBuf,
-    device: Device,
     /// B's threads on the processor, at most the machine's.
     threads: usize,
     /// The level model's plan options: B's pool (`run_options`).
     options: RunOptions,
-    /// Processor pools by thread count: B's from the load, the others made
-    /// at their first pass and kept.
-    pools: Mutex<Vec<(usize, Executor)>>,
+    pools: Pools,
     body: Box<dyn Runnable>,
     policy: Box<dyn Runnable>,
     value: Box<dyn Runnable>,
@@ -258,13 +257,13 @@ impl Net {
         ] {
             check_sha256(dir, file, expected)?;
         }
-        let threads = capped(threads).max(1);
-        let options = run_options(device, threads);
-        let pools = options
-            .executor
-            .iter()
-            .map(|pool| (threads, pool.clone()))
-            .collect();
+        let pools = Pools::new(device, threads);
+        let threads = pools.cap(threads).max(1);
+        // The level model's plan keeps an executor: B's pool.
+        let options = RunOptions {
+            executor: pools.executor(threads),
+            ..RunOptions::default()
+        };
         let e = meta.embedding;
         let (f32_, i64_) = (DatumType::F32, DatumType::I64);
         // Without a pool of their own: each pass installs its pool (`run_on`).
@@ -305,10 +304,9 @@ impl Net {
                 source_sha256: meta.source_sha256,
             },
             dir: dir.to_path_buf(),
-            device,
             threads,
             options,
-            pools: Mutex::new(pools),
+            pools,
             body,
             policy,
             value,
@@ -321,8 +319,8 @@ impl Net {
         &self.meta
     }
 
-    /// The plans' options (on the CPU, the pool of the matrix products): the
-    /// level model prepares its graph with them and shares the pool.
+    /// The level model's plan options: on the CPU, B's pool, which that plan
+    /// installs itself (B's own plans hold none: `on_threads`).
     pub(crate) fn run_options(&self) -> &RunOptions {
         &self.options
     }
@@ -333,35 +331,20 @@ impl Net {
     }
 
     /// Thread counts of the processor pools made so far, each read from its
-    /// pool: B's (more than one thread), then one per count a pass asked for.
+    /// pool: B's (more than one thread), then one per count asked for.
     pub fn pools(&self) -> Vec<usize> {
-        let pools = self.pools.lock().unwrap_or_else(PoisonError::into_inner);
-        pools
-            .iter()
-            .map(|(_, pool)| match pool {
-                Executor::MultiThread(p) => p.current_num_threads(),
-                _ => 1,
-            })
-            .collect()
+        self.pools.counts()
     }
 
-    /// The executor of a pass on `threads` threads: None on a GPU, else one
-    /// thread, or the pool of that count (made at its first use, then kept).
-    fn executor(&self, threads: usize) -> Option<Executor> {
-        let threads = capped(threads);
-        if self.device != Device::Cpu {
-            return None;
-        }
-        if threads <= 1 {
-            return Some(Executor::SingleThread);
-        }
-        let mut pools = self.pools.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((_, pool)) = pools.iter().find(|(n, _)| *n == threads) {
-            return Some(pool.clone());
-        }
-        let pool = Executor::multithread(threads);
-        pools.push((threads, pool.clone()));
-        Some(pool)
+    /// Makes the processor pool of `threads` threads now (the child batches',
+    /// at load): no pass waits for it.
+    pub fn prepare_pool(&self, threads: usize) {
+        self.pools.executor(threads);
+    }
+
+    /// `f` on `threads` threads of the processor (a GPU ignores it).
+    pub fn on_threads<R>(&self, threads: usize, f: impl FnOnce() -> R) -> R {
+        self.pools.on_threads(threads, f)
     }
 
     /// One pass of `plan` on `threads` threads of the processor.
@@ -371,10 +354,7 @@ impl Net {
         inputs: TVec<TValue>,
         threads: usize,
     ) -> Result<TVec<TValue>, NetError> {
-        match self.executor(threads) {
-            Some(pool) => multithread_tract_scope(pool, || run(plan, inputs, &self.dir)),
-            None => run(plan, inputs, &self.dir),
-        }
+        self.on_threads(threads, || run(plan, inputs, &self.dir))
     }
 
     /// `planes`: batch * 112 * 64, `extra`: batch * 36.
@@ -548,19 +528,106 @@ impl Net {
     }
 }
 
-/// The level model's plan options: on the CPU, a pool of `threads` threads
-/// (at most the machine's) for the matrix products; a GPU runs them itself.
-fn run_options(device: Device, threads: usize) -> RunOptions {
-    let threads = capped(threads);
-    RunOptions {
-        executor: (device == Device::Cpu && threads > 1).then(|| Executor::multithread(threads)),
-        ..RunOptions::default()
-    }
+/// The processor pools of the passes, by thread count: B's made at load,
+/// the others at their first use (`Net::prepare_pool`), then kept.
+struct Pools {
+    /// False on a GPU: a pass installs no pool.
+    cpu: bool,
+    /// The machine's threads, read once (cgroups); B's own on a GPU.
+    cores: usize,
+    made: Mutex<Vec<(usize, Executor)>>,
 }
 
-/// `threads`, at most the machine's.
-fn capped(threads: usize) -> usize {
-    std::thread::available_parallelism().map_or(threads, |n| threads.min(n.get()))
+/// Whether a pool that could not start was said (stderr, once per process).
+static POOL_FAILURE_SAID: AtomicBool = AtomicBool::new(false);
+
+impl Pools {
+    fn new(device: Device, threads: usize) -> Pools {
+        let cpu = device == Device::Cpu;
+        // Unknown: no cap.
+        let cores = if cpu {
+            std::thread::available_parallelism().map_or(usize::MAX, |n| n.get())
+        } else {
+            threads
+        };
+        Pools {
+            cpu,
+            cores,
+            made: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// `threads`, at most the machine's.
+    fn cap(&self, threads: usize) -> usize {
+        threads.min(self.cores)
+    }
+
+    /// `f` with the executor of `threads` threads installed (tract's
+    /// thread-local one, read by every op of a plan that holds none).
+    fn on_threads<R>(&self, threads: usize, f: impl FnOnce() -> R) -> R {
+        match self.executor(threads) {
+            Some(pool) => multithread_tract_scope(pool, f),
+            None => f(),
+        }
+    }
+
+    /// None on a GPU, else one thread, or the pool of that count.
+    fn executor(&self, threads: usize) -> Option<Executor> {
+        if !self.cpu {
+            return None;
+        }
+        let threads = self.cap(threads);
+        if threads <= 1 {
+            return Some(Executor::SingleThread);
+        }
+        Some(self.find(threads).unwrap_or_else(|| self.make(threads)))
+    }
+
+    fn find(&self, threads: usize) -> Option<Executor> {
+        let made = self.made.lock().unwrap_or_else(PoisonError::into_inner);
+        made.iter()
+            .find(|(n, _)| *n == threads)
+            .map(|(_, pool)| pool.clone())
+    }
+
+    /// Starts a pool of `threads` threads, outside the lock. One that cannot
+    /// start gives the first pool made (B's, same numbers, slower), else one
+    /// thread, said once: tract's own constructor would stop the process.
+    fn make(&self, threads: usize) -> Executor {
+        let built = ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .thread_name(move |i| format!("toby-net-{threads}-{i}"))
+            .build();
+        let mut made = self.made.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, pool)) = made.iter().find(|(n, _)| *n == threads) {
+            return pool.clone();
+        }
+        let pool = match built {
+            Ok(pool) => Executor::MultiThread(Arc::new(pool)),
+            Err(e) => {
+                let fallback = made.first().map(|(_, pool)| pool.clone());
+                if !POOL_FAILURE_SAID.swap(true, Ordering::SeqCst) {
+                    eprintln!(
+                        "toby: {threads} network threads could not start ({e}): fewer are used"
+                    );
+                }
+                fallback.unwrap_or(Executor::SingleThread)
+            }
+        };
+        made.push((threads, pool.clone()));
+        pool
+    }
+
+    /// Thread counts of the pools made, each read from its pool.
+    fn counts(&self) -> Vec<usize> {
+        let made = self.made.lock().unwrap_or_else(PoisonError::into_inner);
+        made.iter()
+            .map(|(_, pool)| match pool {
+                Executor::MultiThread(p) => p.current_num_threads(),
+                _ => 1,
+            })
+            .collect()
+    }
 }
 
 /// tract's runtime for `device`; the GPU ones exist only with their feature.
@@ -816,6 +883,47 @@ mod tests {
             format!("{:?}", r"<models>\a.onnx")
         );
         assert_eq!(hide("a.b", Path::new("."), Some(Path::new("/"))), "a.b");
+    }
+
+    /// Inside `on_threads(n)` tract's ops see n threads (at most the
+    /// machine's); on a GPU nothing is installed.
+    #[test]
+    fn on_threads_installs_that_many() {
+        use tract_onnx::prelude::multithread::current_executor_threads;
+        let pools = Pools::new(Device::Cpu, 2);
+        for n in [1, 2, 3, 6] {
+            let want = pools.cap(n).max(1);
+            assert_eq!(pools.on_threads(n, current_executor_threads), want, "{n}");
+        }
+        let gpu = Pools::new(Device::Cuda, 2);
+        let outside = current_executor_threads();
+        assert_eq!(gpu.on_threads(6, current_executor_threads), outside);
+        assert!(gpu.counts().is_empty());
+    }
+
+    /// B's three plans hold no executor: tract would install a plan's own
+    /// inside `on_threads`'s, and it would win. The level model's keeps B's.
+    #[test]
+    fn plans_hold_no_executor() {
+        let dir = std::env::var_os("TOBY_MODELS").map(PathBuf::from);
+        let Some(dir) = dir.filter(|d| d.join(META_FILE).exists()) else {
+            let require = std::env::var("TOBY_REQUIRE_MODEL").as_deref() == Ok("1");
+            assert!(!require, "TOBY_MODELS holds no {META_FILE}");
+            eprintln!("skipped: TOBY_MODELS not set");
+            return;
+        };
+        let net = Net::load(&dir, Device::Cpu, 2).expect("network");
+        for (file, plan) in [
+            (BODY_FILE, &net.body),
+            (POLICY_FILE, &net.policy),
+            (VALUE_FILE, &net.value),
+        ] {
+            assert!(
+                format!("{plan:?}").contains("executor: None"),
+                "{file}: the plan holds an executor"
+            );
+        }
+        assert!(net.run_options().executor.is_some());
     }
 
     /// A real tract message names the file it cannot open; the error keeps

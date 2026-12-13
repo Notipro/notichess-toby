@@ -1221,8 +1221,9 @@ fn child_threads_follow_the_reference() {
     }
 }
 
-/// A search with the per-move W/D/L runs its child batches on the
-/// searcher's child threads: their pool, absent before, is there after.
+/// A search with the per-move W/D/L runs its child batches, the prefetch's
+/// and those after the search, on the searcher's child threads, from a pool
+/// made at load.
 #[test]
 fn child_batches_run_on_the_child_threads() {
     let require = std::env::var("TOBY_REQUIRE_MODEL").as_deref() == Ok("1");
@@ -1237,12 +1238,13 @@ fn child_batches_run_on_the_child_threads() {
         eprintln!("skipped: TOBY_MODELS or STOCKFISH not set");
         return;
     };
+    // B on the reference's 2 threads: the child batches' count differs.
     let threads = search::network_threads(0);
     let net = Arc::new(Net::load(Path::new(&models), Device::Cpu, threads).expect("network"));
     let engines = Engines::launch(Path::new(&sf), threads).expect("Stockfish");
     let searcher = Searcher::new(Arc::clone(&net), Some(engines), Vec::new());
     let k = searcher.child_threads().min(search::usable_cores());
-    let before = net.pools();
+    let loaded = net.pools();
     let game = common::game_of(&serde_json::json!({"root_fen": "startpos", "moves": []}));
     let settings = Settings {
         white_rating: 1500,
@@ -1260,29 +1262,22 @@ fn child_batches_run_on_the_child_threads() {
         .search(&game, &settings, &Go::default(), &stop)
         .expect("search")
         .expect("an answer");
-    let children = answer.children.expect("the per-move W/D/L");
-    let after = net.pools();
+    let c = answer.children.expect("the per-move W/D/L");
     eprintln!(
-        "B on {} threads, child batches on {k}: pools {before:?} before, {after:?} after, {} children",
+        "B on {} threads, child batches on {k}: pools {loaded:?} at load, {:?} after; \
+         prefetch on {} threads ({} children), after the search on {} ({})",
         net.threads(),
-        children.prefetched + children.computed_after
+        net.pools(),
+        c.prefetch_threads,
+        c.prefetched,
+        c.after_threads,
+        c.computed_after
     );
-    assert!(
-        children.prefetched + children.computed_after > 0,
-        "no child batch"
-    );
-    if k <= net.threads() {
-        eprintln!("child threads = B's on this machine: nothing more to check");
-        return;
-    }
-    assert!(
-        !before.contains(&k),
-        "a pool of {k} threads before the search"
-    );
-    assert!(
-        after.contains(&k),
-        "the child batches did not run on {k} threads"
-    );
+    assert!(c.prefetched > 0, "no prefetch batch");
+    assert_eq!(c.prefetch_threads, k, "the prefetch's batches");
+    assert_eq!(c.after_threads, k, "the batches after the search");
+    assert!(k == 1 || loaded.contains(&k), "no pool of {k} at load");
+    assert_eq!(net.pools(), loaded, "a pool made during the search");
 }
 
 fn env_number(k: &str) -> Option<usize> {

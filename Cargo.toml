@@ -13,6 +13,9 @@ metal = ["dep:tract-metal"]
 cuda = ["dep:tract-cuda"]
 
 [dependencies]
+# The network's thread pools (src/net.rs): built here, a pool that cannot start
+# is an error instead of tract's panic. The version tract-linalg already uses.
+rayon = "=1.12.0"
 serde = { version = "=1.0.228", features = ["derive"] }
 # float_roundtrip: the reference fixtures are compared to the bit, and the
 # default parser can read a 17-digit float one ulp off. preserve_order: the
