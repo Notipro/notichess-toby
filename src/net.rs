@@ -663,8 +663,9 @@ pub(crate) fn hide_paths(text: &str, dir: &Path) -> String {
     hide(text, dir, std::env::home_dir().as_deref())
 }
 
-/// `dir` first (it is often under `home`), each written raw or escaped
-/// (`{:?}`, `\\` on Windows).
+/// `dir` first (it is often under `home`). Each is hidden in every form a
+/// message can carry: raw, escaped (`{:?}` doubles the Windows backslashes,
+/// which is how tract writes a path), and with `/` separators.
 fn hide(text: &str, dir: &Path, home: Option<&Path>) -> String {
     let mut out = text.to_string();
     for (path, label) in [(Some(dir), "<models>"), (home, "~")] {
@@ -673,10 +674,17 @@ fn hide(text: &str, dir: &Path, home: Option<&Path>) -> String {
             continue;
         };
         let raw = path.to_string_lossy();
-        let escaped = format!("{raw:?}");
-        out = out
-            .replace(&escaped[1..escaped.len() - 1], label)
-            .replace(raw.as_ref(), label);
+        let mut forms: Vec<String> = Vec::new();
+        for form in [raw.to_string(), raw.replace('\\', "/")] {
+            let escaped = format!("{form:?}");
+            forms.push(escaped[1..escaped.len() - 1].to_string());
+            forms.push(form);
+        }
+        // Longest first, so a form that contains another is not left half hidden.
+        forms.sort_by_key(|f| std::cmp::Reverse(f.len()));
+        for form in forms {
+            out = out.replace(&form, label);
+        }
     }
     out
 }
@@ -717,24 +725,69 @@ mod tests {
         assert_eq!(hide("a.b", Path::new("."), Some(Path::new("/"))), "a.b");
     }
 
+    /// Every form a Windows path takes in a message: raw, escaped (tract's
+    /// `{:?}`), `/` separators, mixed separators, canonical `\\?\` prefix.
+    #[test]
+    fn hide_handles_every_windows_form() {
+        let dir = Path::new(r"C:\Users\someone\AppData\Local\Temp\toby-net-hide-1");
+        let home = Path::new(r"C:\Users\someone");
+        let forms = [
+            r"C:\Users\someone\AppData\Local\Temp\toby-net-hide-1\m.onnx",
+            r"C:\\Users\\someone\\AppData\\Local\\Temp\\toby-net-hide-1\\m.onnx",
+            "C:/Users/someone/AppData/Local/Temp/toby-net-hide-1/m.onnx",
+            r"C:\Users\someone\AppData\Local\Temp\toby-net-hide-1/m.onnx",
+            r"\\?\C:\Users\someone\AppData\Local\Temp\toby-net-hide-1\m.onnx",
+            r"\\\\?\\C:\\Users\\someone\\AppData\\Local\\Temp\\toby-net-hide-1\\m.onnx",
+        ];
+        for form in forms {
+            let out = hide(&format!("Opening \"{form}\""), dir, Some(home));
+            assert!(!out.contains("someone"), "{form} -> {out}");
+            assert!(out.contains("m.onnx"), "{out}");
+        }
+        // The home alone, escaped or with `/`.
+        let out = hide(
+            r"C:\\Users\\someone\\x and C:/Users/someone/y",
+            dir,
+            Some(home),
+        );
+        assert!(!out.contains("someone"), "{out}");
+    }
+
     /// A real tract message names the file it cannot open; the error keeps
-    /// the file's name, not the folder.
+    /// the file's name, not the folder nor the user.
     #[test]
     fn tract_messages_hide_the_folder() {
         let dir = std::env::temp_dir().join(format!("toby-net-hide-{}", std::process::id()));
-        let folder = dir.to_string_lossy();
+        let folder = dir.to_string_lossy().into_owned();
+        let escaped = format!("{folder:?}");
+        let user = std::env::var("USERNAME")
+            .or_else(|_| std::env::var("USER"))
+            .ok()
+            .filter(|u| u.len() > 2);
         let raw = tract_onnx::onnx()
             .model_for_path(dir.join("missing.onnx"))
             .expect_err("no such graph");
+        let raw = format!("{raw:#}");
+        // tract writes the path with `{:?}`: backslashes doubled on Windows.
         assert!(
-            format!("{raw:#}").contains(folder.as_ref()),
-            "tract no longer names the path: this test proves nothing"
+            raw.contains(&folder) || raw.contains(&escaped[1..escaped.len() - 1]),
+            "tract no longer names the path: this test proves nothing: {raw}"
         );
         let rt = runtime(Device::Cpu, &dir).expect("cpu runtime");
         let err = prepare(&dir, "missing.onnx", &[], rt, &RunOptions::default())
             .expect_err("no such graph");
         let text = err.to_string();
-        assert!(!text.contains(folder.as_ref()), "{text}");
+        let slashed = folder.replace('\\', "/");
+        let escaped = escaped[1..escaped.len() - 1].to_string();
+        for form in [&folder, &escaped, &slashed] {
+            assert!(!text.contains(form.as_str()), "raw: {raw}\nhidden: {text}");
+        }
+        if let Some(user) = user {
+            assert!(
+                !text.contains(&user),
+                "user leaks.\nraw: {raw}\nhidden: {text}"
+            );
+        }
         assert!(
             text.contains("<models>") && text.contains("missing.onnx"),
             "{text}"

@@ -8,8 +8,10 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-fn require_model() -> bool {
-    std::env::var("TOBY_REQUIRE_MODEL").as_deref() == Ok("1")
+/// `TOBY_REQUIRE_FIXTURES=1`: the full set must exist (the server). The model
+/// alone (`TOBY_REQUIRE_MODEL=1`, the CI) does not require it.
+fn require_fixtures() -> bool {
+    std::env::var("TOBY_REQUIRE_FIXTURES").as_deref() == Ok("1")
 }
 
 fn read_jsonl(path: &Path) -> Vec<Value> {
@@ -27,7 +29,7 @@ pub fn fixtures(file: &str) -> Vec<(Value, Value)> {
     let full = std::env::var_os("TOBY_FIXTURES").map(PathBuf::from);
     match &full {
         Some(dir) => roots.push(dir.clone()),
-        None if require_model() => panic!("TOBY_FIXTURES is not set"),
+        None if require_fixtures() => panic!("TOBY_FIXTURES is not set"),
         None => eprintln!("skipped: TOBY_FIXTURES not set, full {file} not checked"),
     }
     let mut out = Vec::new();
@@ -50,7 +52,7 @@ pub fn fixtures(file: &str) -> Vec<(Value, Value)> {
             }
         }
         if out.len() == before {
-            if Some(&root) == full.as_ref() && require_model() {
+            if Some(&root) == full.as_ref() && require_fixtures() {
                 panic!("no {file} in {}", root.display());
             }
             eprintln!("skipped: no {file} in {}", root.display());
