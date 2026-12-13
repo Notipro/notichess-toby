@@ -20,21 +20,22 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// docs/CONTRACT.md: value features and side inputs (f32 with transcendental functions).
 const FEATURES_TOL: f64 = 1e-6;
 /// Formulas, f64.
 const MATH_TOL: f64 = 1e-12;
-/// Network on CPU: probabilities, log-probabilities above `LOG_FLOOR`, W/D/L.
-const PROB_TOL: f64 = 1e-4;
-const LOG_TOL: f64 = 5e-4;
+/// Network on CPU: probabilities, log-probabilities above `LOG_FLOOR`, W/D/L
+/// of the position and of the children.
+const PROB_TOL: f64 = 3e-4;
+const LOG_TOL: f64 = 5e-3;
 const LOG_FLOOR: f64 = 1e-6;
+const WDL_TOL: f64 = 2.5e-4;
 /// End to end: positions with the same candidates, values and best move.
 const SAME_SHARE: f64 = 0.995;
-/// The error of the skeleton of `src/net.rs`.
-const NET_SKELETON: &str = "network not available";
 
 fn id(v: &Value) -> String {
     v["id"].as_str().unwrap_or_default().to_string()
@@ -371,19 +372,14 @@ fn candidates_and_values_match_stockfish() {
         let cid = id(&case);
         let fen = d["fen"].as_str().expect("fen");
         let recs = sf_records(&sf, &cid, fen);
-        let Some(pass1) = recs
-            .iter()
-            .find(|r| r["pass"] == 1 && r["engine"] == "main")
-        else {
+        let Some(pass1) = recs.iter().find(|r| r["pass"] == 1 && r["role"] == "main") else {
             if !d["values"].is_null() {
                 no_record += 1;
             }
             continue;
         };
         let base = values_of(&pass1["values"]);
-        let spec = recs
-            .iter()
-            .find(|r| r["pass"] == 2 && r["engine"] == "spec");
+        let spec = recs.iter().find(|r| r["pass"] == 2 && r["role"] == "spec");
         let legal = strs(&d["legal"]);
         let mine = (d["seq"] == 0).then(|| nets.get(&cid)).flatten().map(|n| {
             search::top_moves(
@@ -510,15 +506,11 @@ fn children_match_the_dump() {
         let Some(ev) = d.get("evals2") else {
             continue;
         };
-        let legal = strs(&d["legal"]);
-        let logp = f32s(&d["logp"]);
-        let values = values_of(&d["values"]);
-        let top = argmax(&legal, &logp);
-        let best = search::best_valued(&values).map(str::to_string);
-        let extra: Vec<&str> = std::iter::once(top.as_str())
-            .chain(best.as_deref())
-            .collect();
-        let moves = search::child_set(&legal, &logp, &extra);
+        let moves = search::final_child_moves(
+            &strs(&d["legal"]),
+            &f32s(&d["logp"]),
+            &values_of(&d["values"]),
+        );
         assert_eq!(moves, strs(&ev["moves"]), "{cid}: child_set");
         if let Some(b) = boards.get(&cid).filter(|b| b[0]["fen"] == d["fen"]) {
             for u in &moves {
@@ -635,6 +627,76 @@ fn deepened_lines_match_the_dump() {
     }
 }
 
+#[test]
+fn path_lines_match_the_dump() {
+    let mut n = 0;
+    for (case, d) in search_lines() {
+        let want: Vec<(String, String)> = d["path"]
+            .as_object()
+            .expect("path")
+            .iter()
+            .map(|(k, v)| (k.clone(), v.as_str().expect("text").to_string()))
+            .collect();
+        // The network's label (file, runtime) is the reference's own.
+        let label: Vec<(String, String)> = want
+            .iter()
+            .take_while(|(k, _)| k != "candidates")
+            .cloned()
+            .collect();
+        let valued = !d["values"].is_null();
+        let cadence = cadence_of(&case);
+        let beta = valued.then(|| math::penalty_beta(f(&d["E"]), cadence));
+        let clocked = go_of(&case, &common::game_of(&case)).clock.is_some();
+        assert_eq!(
+            search::search_path(&label, valued, beta, cadence, clocked),
+            want,
+            "{} seq {}",
+            id(&case),
+            d["seq"]
+        );
+        n += 1;
+    }
+    eprintln!("path lines: {n}");
+    assert!(n > 0, "no dump line");
+}
+
+#[test]
+fn timer_sets_stop_when_the_budget_runs_out() {
+    let stop = Arc::new(AtomicBool::new(false));
+    let t0 = Instant::now();
+    let _timer = search::start_timer(Some(search::TIMER_MIN_SECONDS), Arc::clone(&stop))
+        .expect("a timer from TIMER_MIN_SECONDS on");
+    while !stop.load(Ordering::SeqCst) && t0.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(stop.load(Ordering::SeqCst), "the timer never fired");
+    assert!(t0.elapsed() >= Duration::from_secs_f64(search::TIMER_MIN_SECONDS));
+}
+
+#[test]
+fn dropped_timer_never_fires() {
+    let stop = Arc::new(AtomicBool::new(false));
+    drop(search::start_timer(Some(0.5), Arc::clone(&stop)).expect("a timer"));
+    std::thread::sleep(Duration::from_millis(800));
+    assert!(!stop.load(Ordering::SeqCst), "a dropped timer fired");
+}
+
+#[test]
+fn no_timer_below_its_threshold() {
+    let stop = Arc::new(AtomicBool::new(false));
+    for budget in [
+        None,
+        Some(0.0),
+        Some(search::TIMER_MIN_SECONDS - 0.01),
+        Some(f64::NAN),
+    ] {
+        assert!(
+            search::start_timer(budget, Arc::clone(&stop)).is_none(),
+            "a timer for {budget:?}"
+        );
+    }
+}
+
 /// Same JSON: objects with the same keys in the same order, numbers within `tol`.
 fn same_json(got: &Value, want: &Value, tol: f64, at: &str) {
     match (got, want) {
@@ -712,22 +774,66 @@ fn dump_lines_have_the_reference_form() {
 // End to end
 // ---------------------------------------------------------------------------
 
+/// Two probabilities closer than this are a tie: each side is within
+/// `PROB_TOL` of the reference.
+const TIE: f64 = 2.0 * PROB_TOL;
+/// Two (W - L) views closer than this are a tie: W and L each within
+/// `WDL_TOL` of the reference, on both sides.
+const VIEW_TIE: f64 = 4.0 * WDL_TOL;
+/// The quantities compared end to end and their tolerances.
+const GAPS: [(&str, f64); 6] = [
+    ("probabilities", PROB_TOL),
+    ("log-probabilities above 1e-6", LOG_TOL),
+    ("W/D/L", WDL_TOL),
+    ("children W/D/L", WDL_TOL),
+    ("position W/D/L", WDL_TOL),
+    ("deepened (W - L, D)", VIEW_TIE),
+];
+
 #[derive(Default)]
 struct Stats {
     searches: usize,
+    /// Same candidates, values and best move.
     same: usize,
-    diffs: Vec<String>,
+    explained: Vec<String>,
+    unexplained: Vec<String>,
     lines_missing: usize,
-    max_prob: f64,
-    max_log: f64,
-    max_wdl: f64,
-    children_moves_diff: usize,
-    max_child: f64,
-    max_position: f64,
     path_diff: usize,
     deepened: usize,
-    deepened_moves_diff: usize,
-    max_deepened: f64,
+    /// Largest gap of each quantity of `GAPS` where both searches had the
+    /// same inputs, and where.
+    gaps: Vec<(&'static str, f64, String)>,
+    /// Seconds per step of our searches (dump `timings`) and per case.
+    timings: Vec<(String, Vec<f64>)>,
+    case_seconds: Vec<f64>,
+}
+
+impl Stats {
+    /// A difference, explained by a tie (`why`) or not.
+    fn record(&mut self, why: Option<String>, what: String) {
+        match why {
+            Some(w) => self.explained.push(format!("{what}: {w}")),
+            None => self.unexplained.push(what),
+        }
+    }
+
+    fn gap(&mut self, what: &'static str, v: f64, at: &str) {
+        match self.gaps.iter_mut().find(|(w, _, _)| *w == what) {
+            Some(g) if v <= g.1 => {}
+            Some(g) => {
+                g.1 = v;
+                g.2 = at.to_string();
+            }
+            None => self.gaps.push((what, v, at.to_string())),
+        }
+    }
+
+    fn timing(&mut self, k: &str, v: f64) {
+        match self.timings.iter_mut().find(|(n, _)| n == k) {
+            Some((_, all)) => all.push(v),
+            None => self.timings.push((k.to_string(), vec![v])),
+        }
+    }
 }
 
 fn max_gap(a: &[f64], b: &[f64]) -> f64 {
@@ -737,51 +843,90 @@ fn max_gap(a: &[f64], b: &[f64]) -> f64 {
         .fold(0.0, f64::max)
 }
 
-fn compare_search(cid: &str, got: &Value, want: &Value, st: &mut Stats) {
+fn probs(logp: &[f32]) -> Vec<f64> {
+    logp.iter().map(|&v| f64::from(v).exp()).collect()
+}
+
+/// The candidates differ: pass 1 is the same search, so only B's top 3 can
+/// (`v2_candidates` puts them first). A tie when each of our first three has
+/// the reference's move at the same rank within `TIE` in our masked
+/// distribution (`masked`).
+fn candidates_tie(ours: &[String], theirs: &[String], masked: &[(String, f64)]) -> Option<String> {
+    let k = ours.len().min(theirs.len()).min(search::NETWORK_CANDIDATES);
+    if ours[..k] == theirs[..k] {
+        return None;
+    }
+    let p = |u: &str| masked.iter().find(|(v, _)| v == u).map_or(0.0, |(_, p)| *p);
+    let gap = (0..k)
+        .map(|i| (p(&ours[i]) - p(&theirs[i])).abs())
+        .fold(0.0, f64::max);
+    (gap <= TIE).then(|| format!("B's masked probabilities within {gap:.2e}"))
+}
+
+/// The children lists differ: a tie when the same moves come in another
+/// order, each rank's two moves within `TIE` in probability; or when each
+/// move of the difference has another one within `TIE` of its probability
+/// (their order), or the probability above it within the total gap of the
+/// probabilities of `CHILD_MASS` (where the list stops).
+fn child_set_tie(
+    legal: &[String],
+    ours: &[f32],
+    theirs: &[f32],
+    got: &[String],
+    want: &[String],
+) -> Option<String> {
+    let p = probs(theirs);
+    let mass_gap: f64 = probs(ours).iter().zip(&p).map(|(a, b)| (a - b).abs()).sum();
+    let prob = |u: &str| legal.iter().position(|l| l == u).map_or(0.0, |i| p[i]);
+    let above = |u: &str| p.iter().filter(|&&q| q > prob(u)).sum::<f64>();
+    let diff: Vec<&String> = got
+        .iter()
+        .filter(|u| !want.contains(u))
+        .chain(want.iter().filter(|u| !got.contains(u)))
+        .collect();
+    if diff.is_empty() {
+        let order = got
+            .iter()
+            .zip(want)
+            .map(|(a, b)| (prob(a) - prob(b)).abs())
+            .fold(0.0, f64::max);
+        return (order <= TIE).then(|| format!("same moves, ranks tied within {order:.2e}"));
+    }
+    let tied = |u: &str| {
+        diff.iter()
+            .any(|v| v.as_str() != u && (prob(u) - prob(v)).abs() <= TIE)
+            || (above(u) - search::CHILD_MASS).abs() <= mass_gap
+    };
+    diff.iter()
+        .all(|u| tied(u))
+        .then(|| format!("probabilities tied, total gap {mass_gap:.2e}"))
+}
+
+/// The probability of `u` in the reference's line.
+fn p_of(line: &Value, u: &str) -> f64 {
+    let legal = strs(&line["legal"]);
+    let lp = f32s(&line["logp"]);
+    legal
+        .iter()
+        .position(|l| l == u)
+        .map_or(0.0, |i| f64::from(lp[i]).exp())
+}
+
+fn compare_search(
+    at: &str,
+    got: &Value,
+    want: &Value,
+    st: &mut Stats,
+    masked: &mut dyn FnMut(&Value) -> Vec<(String, f64)>,
+) {
     st.searches += 1;
     let legal = strs(&want["legal"]);
-    assert_eq!(strs(&got["legal"]), legal, "{cid}: legal moves");
-    assert_eq!(got["E"], want["E"], "{cid}: E");
-    assert_eq!(got["Eo"], want["Eo"], "{cid}: Eo");
-    let (gl, wl) = (f32s(&got["logp"]), f32s(&want["logp"]));
-    let same_cands = got["candidates"] == want["candidates"];
-    let same_values = values_of(&got["values"]) == values_of(&want["values"])
-        && got["values"].is_null() == want["values"].is_null();
-    let (gb, wb) = (argmax(&legal, &gl), argmax(&legal, &wl));
-    if same_cands && same_values && gb == wb {
-        st.same += 1;
-    } else {
-        let mut probs: Vec<f64> = wl.iter().map(|&v| f64::from(v).exp()).collect();
-        probs.sort_by(|a, b| b.total_cmp(a));
-        st.diffs.push(format!(
-            "{cid} seq {}: candidates {} / {}, values same {same_values}, best {gb} / {wb} (reference top two {:.6} {:.6})",
-            want["seq"], got["candidates"], want["candidates"], probs.first().unwrap_or(&0.0), probs.get(1).unwrap_or(&0.0)
-        ));
+    assert_eq!(strs(&got["legal"]), legal, "{at}: legal moves");
+    assert_eq!(got["E"], want["E"], "{at}: E");
+    assert_eq!(got["Eo"], want["Eo"], "{at}: Eo");
+    for (k, v) in got["timings"].as_object().into_iter().flatten() {
+        st.timing(k, v.as_f64().unwrap_or(0.0));
     }
-    for (g, w) in gl.iter().zip(&wl) {
-        let (g, w) = (f64::from(*g), f64::from(*w));
-        st.max_prob = st.max_prob.max((g.exp() - w.exp()).abs());
-        if w.exp() > LOG_FLOOR {
-            st.max_log = st.max_log.max((g - w).abs());
-        }
-    }
-    st.max_wdl = st.max_wdl.max(max_gap(&fs(&got["wdl"]), &fs(&want["wdl"])));
-    match (got.get("evals2"), want.get("evals2")) {
-        (Some(g), Some(w)) if g["moves"] == w["moves"] => {
-            for u in strs(&w["moves"]) {
-                st.max_child = st.max_child.max(max_gap(
-                    &fs(&g["wdl"][u.as_str()]),
-                    &fs(&w["wdl"][u.as_str()]),
-                ));
-            }
-            st.max_position = st
-                .max_position
-                .max(max_gap(&fs(&g["position"]), &fs(&w["position"])));
-        }
-        (None, None) => {}
-        _ => st.children_moves_diff += 1,
-    }
-    // The path without the network's label (the port's runtime is not torch).
     let tail = |v: &Value| -> Vec<(String, Value)> {
         v["path"]
             .as_object()
@@ -795,32 +940,146 @@ fn compare_search(cid: &str, got: &Value, want: &Value, st: &mut Stats) {
     };
     if tail(got) != tail(want) {
         st.path_diff += 1;
-        eprintln!("{cid}: path {} / {}", got["path"], want["path"]);
+        eprintln!("{at}: path {} / {}", got["path"], want["path"]);
+    }
+    let (gc, wc) = (strs(&got["candidates"]), strs(&want["candidates"]));
+    if gc != wc {
+        let why = candidates_tie(&gc, &wc, &masked(want));
+        st.record(why, format!("{at}: candidates {gc:?} / {wc:?}"));
+        return;
+    }
+    if got["values"].is_null() != want["values"].is_null()
+        || values_of(&got["values"]) != values_of(&want["values"])
+    {
+        st.unexplained.push(format!(
+            "{at}: same candidates, values {} / {}",
+            got["values"], want["values"]
+        ));
+        return;
+    }
+    // Same inputs to the heads: every gap is the network's.
+    let (gl, wl) = (f32s(&got["logp"]), f32s(&want["logp"]));
+    let (gb, wb) = (argmax(&legal, &gl), argmax(&legal, &wl));
+    if gb == wb {
+        st.same += 1;
+    } else {
+        let (pg, pw) = (p_of(want, &gb), p_of(want, &wb));
+        let why =
+            ((pg - pw).abs() <= TIE).then(|| format!("reference probabilities {pg:.6} {pw:.6}"));
+        st.record(why, format!("{at}: best move {gb} / {wb}"));
+    }
+    for ((u, g), w) in legal.iter().zip(&gl).zip(&wl) {
+        let (g, w) = (f64::from(*g), f64::from(*w));
+        let here = || format!("{at} {u} (reference p {:.3e})", w.exp());
+        st.gap("probabilities", (g.exp() - w.exp()).abs(), &here());
+        if w.exp() > LOG_FLOOR {
+            st.gap("log-probabilities above 1e-6", (g - w).abs(), &here());
+        }
+    }
+    st.gap("W/D/L", max_gap(&fs(&got["wdl"]), &fs(&want["wdl"])), at);
+    match (got.get("evals2"), want.get("evals2")) {
+        (Some(g), Some(w)) => {
+            let (gm, wm) = (strs(&g["moves"]), strs(&w["moves"]));
+            if gm != wm {
+                let why = child_set_tie(&legal, &gl, &wl, &gm, &wm);
+                st.record(why, format!("{at}: children {gm:?} / {wm:?}"));
+                return;
+            }
+            for u in &wm {
+                let gap = max_gap(&fs(&g["wdl"][u.as_str()]), &fs(&w["wdl"][u.as_str()]));
+                st.gap("children W/D/L", gap, &format!("{at} {u}"));
+            }
+            let gap = max_gap(&fs(&g["position"]), &fs(&w["position"]));
+            st.gap("position W/D/L", gap, at);
+        }
+        (None, None) => {}
+        (g, w) => st.unexplained.push(format!(
+            "{at}: children computed {} / {}",
+            g.is_some(),
+            w.is_some()
+        )),
     }
 }
 
-fn compare_deepened(cid: &str, got: &Value, want: &Value, st: &mut Stats) {
+/// `listed` (moves by probability) and `chosen` (the first three, plus the
+/// best view): a tie when the same moves are listed, each rank's two moves
+/// within `TIE` in probability, and each other chosen move within
+/// `VIEW_TIE` of the best view.
+fn deepened_tie(got: &Value, want: &Value) -> Option<String> {
+    let (gl, wl) = (strs(&got["listed"]), strs(&want["listed"]));
+    let (mut a, mut b) = (gl.clone(), wl.clone());
+    a.sort();
+    b.sort();
+    if a != b {
+        return None;
+    }
+    let p = |u: &str| want["p"][u].as_f64().unwrap_or(0.0);
+    let view = |u: &str| want["views"][u][0].as_f64().unwrap_or(0.0);
+    let order = gl
+        .iter()
+        .zip(&wl)
+        .map(|(a, b)| (p(a) - p(b)).abs())
+        .fold(0.0, f64::max);
+    let best = wl.iter().map(|u| view(u)).fold(f64::NEG_INFINITY, f64::max);
+    let first = |l: &[String], u: &String| l.iter().take(search::DEEPEN_MOVES).any(|v| v == u);
+    let (gc, wc) = (strs(&got["chosen"]), strs(&want["chosen"]));
+    let views = gc
+        .iter()
+        .filter(|u| !wc.contains(u))
+        .chain(wc.iter().filter(|u| !gc.contains(u)))
+        .filter(|u| !first(&gl, u) && !first(&wl, u))
+        .map(|u| best - view(u))
+        .fold(0.0, f64::max);
+    (order <= TIE && views <= VIEW_TIE)
+        .then(|| format!("probabilities within {order:.2e}, views within {views:.2e}"))
+}
+
+fn compare_deepened(at: &str, got: &Value, want: &Value, st: &mut Stats, explained: bool) {
     st.deepened += 1;
-    if got["listed"] != want["listed"]
-        || got["chosen"] != want["chosen"]
-        || got["upd"].as_object().map(|m| m.len()) != want["upd"].as_object().map(|m| m.len())
-    {
-        st.deepened_moves_diff += 1;
-        eprintln!("{cid}: deepened {got} / {want}");
+    let above = explained.then(|| "a search above differs".to_string());
+    let what = || format!("{at}: deepened {got} / {want}");
+    if got["listed"] != want["listed"] || got["chosen"] != want["chosen"] {
+        let why = deepened_tie(got, want).or(above);
+        st.record(why, what());
+        return;
+    }
+    let moves = |v: &Value| v.as_object().map(|m| m.keys().cloned().collect::<Vec<_>>());
+    if moves(&got["upd"]) != moves(&want["upd"]) {
+        st.record(above, what());
         return;
     }
     for u in strs(&want["listed"]) {
         if let Some(w) = want["upd"].get(u.as_str()) {
-            st.max_deepened = st
-                .max_deepened
-                .max(max_gap(&fs(&got["upd"][u.as_str()]), &fs(w)));
+            let gap = max_gap(&fs(&got["upd"][u.as_str()]), &fs(w));
+            st.gap("deepened (W - L, D)", gap, &format!("{at} {u}"));
         }
     }
-    st.max_deepened = st
-        .max_deepened
-        .max(max_gap(&fs(&got["position"]), &fs(&want["position"])));
+    let gap = max_gap(&fs(&got["position"]), &fs(&want["position"]));
+    st.gap("deepened (W - L, D)", gap, at);
 }
 
+/// A dump line's kind and position: the root search, a nested search, or
+/// the deepened block.
+fn line_key(v: &Value) -> (bool, String) {
+    match v.get("deepened") {
+        Some(d) => (true, d["fen"].to_string()),
+        None => (false, v["fen"].to_string()),
+    }
+}
+
+fn env_number(k: &str) -> Option<usize> {
+    std::env::var(k).ok().and_then(|v| v.parse().ok())
+}
+
+fn mean_max(v: &[f64]) -> (f64, f64) {
+    let m = v.iter().sum::<f64>() / v.len().max(1) as f64;
+    (m, v.iter().copied().fold(0.0, f64::max))
+}
+
+/// The whole search, network B and Stockfish, against the reference's dump
+/// lines. `TOBY_E2E_PREFIX`: the cases whose id starts with it;
+/// `TOBY_E2E_EVERY=k`: one case in k (ids in order); `TOBY_E2E_LIMIT`: at most
+/// that many cases.
 #[test]
 fn end_to_end() {
     let require = std::env::var("TOBY_REQUIRE_MODEL").as_deref() == Ok("1");
@@ -836,20 +1095,15 @@ fn end_to_end() {
         return;
     };
     let threads = search::network_threads(0);
-    let net = match Net::load(Path::new(&models), Device::Cpu, threads) {
-        Ok(n) => Arc::new(n),
-        // The skeleton of src/net.rs (before lot 3) has no network code: its
-        // only error says so. Matched by text, so the test compiles with both.
-        Err(e) if e.to_string() == NET_SKELETON => {
-            eprintln!("skipped: the network is not available yet (src/net.rs, lot 3)");
-            return;
-        }
-        Err(e) => panic!("network: {e}"),
-    };
+    let net = Arc::new(Net::load(Path::new(&models), Device::Cpu, threads).expect("network"));
     let cases = cases();
     let dumps = by_id("dump.jsonl");
-    let mut ids: Vec<&String> = dumps.keys().collect();
+    let every = env_number("TOBY_E2E_EVERY").unwrap_or(1).max(1);
+    let limit = env_number("TOBY_E2E_LIMIT").unwrap_or(usize::MAX);
+    let prefix = std::env::var("TOBY_E2E_PREFIX").unwrap_or_default();
+    let mut ids: Vec<&String> = dumps.keys().filter(|k| k.starts_with(&prefix)).collect();
     ids.sort();
+    let ids: Vec<&String> = ids.into_iter().step_by(every).take(limit).collect();
     // The reference's label (network file, runtime) starts every path line.
     let label: Vec<(String, String)> = dumps
         .values()
@@ -863,16 +1117,18 @@ fn end_to_end() {
         })
         .unwrap_or_default();
     let engines = Engines::launch(Path::new(&sf), threads).expect("Stockfish");
+    eprintln!(
+        "end to end: {} cases, network threads {threads}, second engine {}, third engine {}",
+        ids.len(),
+        engines.spec.is_some(),
+        engines.spec3.is_some()
+    );
     let mut searcher = Searcher::new(net, Some(engines), label);
-    let limit = std::env::var("TOBY_E2E_LIMIT")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(usize::MAX);
     let dir = std::env::temp_dir().join(format!("toby-e2e-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temporary directory");
     let mut st = Stats::default();
-    let total = ids.len().min(limit);
-    for (k, cid) in ids.into_iter().take(limit).enumerate() {
+    let (total, t_all) = (ids.len(), Instant::now());
+    for (k, cid) in ids.into_iter().enumerate() {
         let case = &cases[cid];
         let want = dump_lines(&dumps, cid);
         let game = common::game_of(case);
@@ -880,59 +1136,123 @@ fn end_to_end() {
         let file = dir.join(format!("{k}.jsonl"));
         searcher.set_dump(Some(file.clone()));
         let stop = Arc::new(AtomicBool::new(false));
+        let tc = Instant::now();
         let root = searcher
             .search(&game, &settings, &go, &stop)
             .unwrap_or_else(|e| panic!("{cid}: {e}"));
         if let Some(root) = &root {
             searcher.deepen(&game, &settings, &go, root, &stop);
         }
+        st.case_seconds.push(tc.elapsed().as_secs_f64());
         let got: Vec<Value> = std::fs::read_to_string(&file)
             .unwrap_or_default()
             .lines()
             .map(|l| serde_json::from_str(l).expect("our dump line"))
             .collect();
         let _ = std::fs::remove_file(&file);
-        st.lines_missing += want.len().abs_diff(got.len());
-        for (g, w) in got.iter().zip(&want) {
-            match (g.get("deepened"), w.get("deepened")) {
-                (Some(gd), Some(wd)) => compare_deepened(cid, gd, wd, &mut st),
-                (None, None) => compare_search(cid, g, w, &mut st),
-                _ => st.lines_missing += 1,
+        // B alone on a line's position, for the ties of the candidates.
+        let mut masked = |line: &Value| -> Vec<(String, f64)> {
+            let mut c = case.clone();
+            c["moves"] = line["moves"].clone();
+            let a = searcher
+                .network_alone(&common::game_of(&c), &settings, &go)
+                .unwrap_or_else(|e| panic!("{cid}: network alone: {e}"));
+            a.legal
+                .iter()
+                .cloned()
+                .zip(a.prior_probabilities())
+                .collect()
+        };
+        let mut left: Vec<&Value> = got.iter().collect();
+        let (mut pairs, mut unmatched) = (Vec::new(), 0);
+        for w in &want {
+            match left.iter().position(|g| line_key(g) == line_key(w)) {
+                Some(i) => pairs.push((left.remove(i), w)),
+                None => unmatched += 1,
+            }
+        }
+        unmatched += left.len();
+        let before = st.explained.len();
+        for (g, w) in pairs.iter().filter(|(_, w)| w.get("deepened").is_none()) {
+            let at = format!("{cid} seq {}", w["seq"]);
+            compare_search(&at, g, w, &mut st, &mut masked);
+        }
+        let explained = st.explained.len() > before;
+        for (g, w) in pairs.iter().filter(|(_, w)| w.get("deepened").is_some()) {
+            compare_deepened(cid, &g["deepened"], &w["deepened"], &mut st, explained);
+        }
+        if unmatched > 0 {
+            let what = format!(
+                "{cid}: {unmatched} dump lines without their match ({} ours, {} the reference's)",
+                got.len(),
+                want.len()
+            );
+            if explained {
+                st.explained.push(format!("{what}: a search above differs"));
+            } else {
+                st.lines_missing += unmatched;
+                eprintln!("{what}");
             }
         }
         if (k + 1) % 20 == 0 || k + 1 == total {
             eprintln!(
-                "end to end: {}/{total} cases, {}/{} searches the same",
+                "end to end: {}/{total} cases in {:.0} s, {}/{} searches the same, {} explained, {} not",
                 k + 1,
+                t_all.elapsed().as_secs_f64(),
                 st.same,
-                st.searches
+                st.searches,
+                st.explained.len(),
+                st.unexplained.len()
             );
         }
     }
     let _ = std::fs::remove_dir_all(&dir);
-    for d in &st.diffs {
-        eprintln!("difference: {d}");
+    for d in &st.explained {
+        eprintln!("explained: {d}");
+    }
+    for d in &st.unexplained {
+        eprintln!("NOT EXPLAINED: {d}");
+    }
+    let (case_mean, case_max) = mean_max(&st.case_seconds);
+    eprintln!("seconds per case: mean {case_mean:.3}, max {case_max:.3}");
+    for (k, v) in &st.timings {
+        let (m, x) = mean_max(v);
+        eprintln!(
+            "timing {k}: {} searches, mean {m:.3} s, max {x:.3} s",
+            v.len()
+        );
+    }
+    for (what, gap, at) in &st.gaps {
+        eprintln!("largest gap, {what}: {gap:e} at {at}");
     }
     eprintln!(
-        "end to end: {} searches, {} the same ({:.2} %); lines missing or extra {}; largest gaps: probabilities {:e}, \
-         log-probabilities {:e}, W/D/L {:e}, children W/D/L {:e}, position {:e}, deepened {:e}; children lists differing {}, \
-         paths differing {}, deepened blocks {} ({} with other moves)",
+        "end to end: {} searches, {} the same ({:.2} %), {} explained differences, {} not; \
+         lines missing or extra {}; paths differing {}; deepened blocks {}",
         st.searches,
         st.same,
         100.0 * st.same as f64 / st.searches.max(1) as f64,
+        st.explained.len(),
+        st.unexplained.len(),
         st.lines_missing,
-        st.max_prob,
-        st.max_log,
-        st.max_wdl,
-        st.max_child,
-        st.max_position,
-        st.max_deepened,
-        st.children_moves_diff,
         st.path_diff,
-        st.deepened,
-        st.deepened_moves_diff
+        st.deepened
     );
     assert!(st.searches > 0, "no search compared");
+    assert!(
+        st.unexplained.is_empty(),
+        "{} differences without a tie",
+        st.unexplained.len()
+    );
+    assert_eq!(st.lines_missing, 0, "dump lines missing or extra");
+    assert_eq!(st.path_diff, 0, "path lines differ");
+    for (what, tol) in GAPS {
+        if let Some((_, gap, at)) = st.gaps.iter().find(|(w, _, _)| *w == what) {
+            assert!(
+                *gap <= tol,
+                "end to end: {what} {gap:e} above {tol:e} at {at}"
+            );
+        }
+    }
     assert!(
         st.same as f64 >= SAME_SHARE * st.searches as f64,
         "end to end: below {} %",

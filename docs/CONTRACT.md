@@ -260,12 +260,22 @@ pairs (hashfull is printed after one second only) and the lines with
 | board, encoding planes (`planes_b64`, `input_format`, `transform`), vocab, rating, Stockfish parsing and commands | identical |
 | formulas (`math.json`) | 1e-12 absolute, f64 |
 | encoding `extra` and `extra_child` (rating features and side inputs), value features `fr` and `summ`: f32 through transcendental functions | 1e-6 absolute |
-| network on CPU | probabilities 1e-4 absolute and 5e-4 in log above 1e-6; WDL 1e-4 |
+| network on CPU | probabilities 3e-4 absolute and 5e-3 in log above 1e-6; WDL and child WDL 2.5e-4 |
 | end to end | same candidates, valued moves and best move on at least 99.5 % of the positions, every difference explained by a tie within the network tolerance |
 | GPU (Metal, CUDA) | probabilities 1e-3 absolute |
 
-The network tolerances are measured once on the full `net` set, then fixed
-here with the measured maxima.
+The network tolerances were measured once on the full set (7264 positions,
+tract 0.23.10) and fixed at about twice the CPU maxima:
+
+| Device | probabilities | log above 1e-6 | WDL | child WDL |
+|---|---|---|---|---|
+| CPU, 8 threads | 1.52e-4 | 2.60e-3 | 1.10e-4 | 7.97e-5 |
+| CUDA (RTX 3090) | 2.99e-5 | 2.51e-4 | 1.16e-5 | 5.83e-6 |
+
+CUDA stays about ten times closer to PyTorch than tract on CPU on the same
+graphs, so the graphs and the host code are right; the CPU gap most likely
+comes from tract's summation order (not proven). A batch of 32 equals single
+passes to the bit on CPU, and two threads equal one.
 
 ## Tests
 
