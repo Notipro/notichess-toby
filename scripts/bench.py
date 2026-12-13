@@ -419,9 +419,10 @@ def self_test():
         for deepening in ("off", "on"):
             out = Path(d) / f"out-{deepening}.json"
             a = parse_args(["--fixtures", d, "--positions", "5", "--warmup", "1", "--deepening", deepening, "--timeout", "20",
-                            "--engine", f"python={fake} --delay 0.06", "--engine", f"rust={fake} --delay 0.01", "--out", str(out)])
+                            "--engine", f"python={fake} --delay 0.06", "--engine", f"rust={fake} --delay 0.01"])
             res = run(a)
             assert res["error"] is None, res["error"]
+            out.write_text(json.dumps(res))
             assert len(res["positions"]) == 5
             assert [p["order"][0] for p in res["positions"]] == ["python", "rust", "python", "rust", "python"]
             assert all(set(p["results"]) == {"python", "rust"} for p in res["positions"])
