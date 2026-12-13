@@ -682,6 +682,24 @@ fn dropped_timer_never_fires() {
 }
 
 #[test]
+fn timer_dropped_at_its_deadline_writes_nothing_after() {
+    for _ in 0..5 {
+        let stop = Arc::new(AtomicBool::new(false));
+        let timer = search::start_timer(Some(search::TIMER_MIN_SECONDS), Arc::clone(&stop))
+            .expect("a timer");
+        std::thread::sleep(Duration::from_secs_f64(search::TIMER_MIN_SECONDS));
+        drop(timer);
+        let at_drop = stop.load(Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(
+            stop.load(Ordering::SeqCst),
+            at_drop,
+            "the timer wrote stop after its drop"
+        );
+    }
+}
+
+#[test]
 fn no_timer_below_its_threshold() {
     let stop = Arc::new(AtomicBool::new(false));
     for budget in [
@@ -695,6 +713,119 @@ fn no_timer_below_its_threshold() {
             "a timer for {budget:?}"
         );
     }
+}
+
+/// A fake Stockfish (shell script): pass 1 gives `values` at depth 8 in their
+/// order, pass 2 answers only `stop`; the file returned appears when a pass 2
+/// starts.
+#[cfg(unix)]
+fn fake_stockfish(name: &str, values: &[(String, i32)]) -> (PathBuf, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("toby-search-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temporary directory");
+    let (script, started) = (dir.join("engine.sh"), dir.join("pass2-started"));
+    let _ = std::fs::remove_file(&started);
+    let pass1: String = values
+        .iter()
+        .enumerate()
+        .map(|(k, (u, cp))| {
+            format!(
+                "echo 'info depth 8 multipv {} score cp {cp} nodes 1000 pv {u}'; ",
+                k + 1
+            )
+        })
+        .collect();
+    let best = &values[0].0;
+    let text = format!(
+        r#"#!/bin/sh
+while IFS= read -r line; do
+  case "$line" in
+    uci) echo "id name Stockfish 19"; echo "option name Threads type spin default 1 min 1 max 1024"; echo "option name Hash type spin default 16 min 1 max 33554432"; echo "option name Clear Hash type button"; echo "option name MultiPV type spin default 1 min 1 max 256"; echo uciok;;
+    isready) echo readyok;;
+    go*searchmoves*) echo "$line" >> '{started}';;
+    go*) {pass1}echo 'bestmove {best}';;
+    stop) echo 'bestmove {best}';;
+  esac
+done
+"#,
+        started = started.display()
+    );
+    std::fs::write(&script, text).expect("fake engine");
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("executable");
+    (script, started)
+}
+
+/// `stop` while the search waits for the second engine's pass 2 (the
+/// candidates are B's top 3): the search ends at once, without an answer.
+#[cfg(unix)]
+#[test]
+fn stop_during_the_speculative_pass2_ends_the_search_at_once() {
+    let require = std::env::var("TOBY_REQUIRE_MODEL").as_deref() == Ok("1");
+    let Some(models) = std::env::var_os("TOBY_MODELS") else {
+        assert!(!require, "TOBY_REQUIRE_MODEL=1 but TOBY_MODELS is not set");
+        eprintln!("skipped: TOBY_MODELS not set");
+        return;
+    };
+    let threads = search::network_threads(0);
+    let net = Arc::new(Net::load(Path::new(&models), Device::Cpu, threads).expect("network"));
+    let game = common::game_of(&serde_json::json!({"root_fen": "startpos", "moves": []}));
+    let settings = Settings {
+        white_rating: 1500,
+        black_rating: 1500,
+        source: RatingSource::Fide,
+        cadence: Cadence::Classical,
+        base: None,
+        increment: None,
+        move_evals: false,
+        position_eval: PositionEval::Network,
+        deepening: false,
+    };
+    let go = Go::default();
+    // Stockfish's top 2 among B's top 3: the candidates are B's top 3.
+    let alone = Searcher::new(Arc::clone(&net), None, Vec::new())
+        .network_alone(&game, &settings, &go)
+        .expect("network alone");
+    let top = search::top_moves(&alone.legal, &alone.prior, search::NETWORK_CANDIDATES);
+    let mut values: Vec<(String, i32)> = top.iter().cloned().zip([50, 40, 30]).collect();
+    values.extend(
+        alone
+            .legal
+            .iter()
+            .filter(|u| !top.contains(u))
+            .map(|u| (u.clone(), -100)),
+    );
+    let (script, started) = fake_stockfish("speculation-stop", &values);
+    let engines = Engines::launch(&script, threads).expect("fake Stockfish");
+    if engines.spec.is_none() {
+        eprintln!("skipped: one core, no second engine");
+        return;
+    }
+    let searcher = Searcher::new(net, Some(engines), Vec::new());
+    let stop = Arc::new(AtomicBool::new(false));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let flag = Arc::clone(&stop);
+    std::thread::spawn(move || {
+        let r = searcher.search(&game, &settings, &go, &flag);
+        let _ = tx.send(r.map(|a| a.is_some()).map_err(|e| e.to_string()));
+    });
+    let t0 = Instant::now();
+    while !started.exists() {
+        assert!(t0.elapsed() < Duration::from_secs(60), "no pass 2 started");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // Pass 1 is over (the fake answers at once): the search waits for pass 2.
+    std::thread::sleep(Duration::from_millis(200));
+    let ts = Instant::now();
+    stop.store(true, Ordering::SeqCst);
+    let answered = rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("the search still runs 3 s after stop")
+        .expect("search");
+    eprintln!(
+        "search ended {:.3} s after stop",
+        ts.elapsed().as_secs_f64()
+    );
+    assert!(!answered, "a stopped search gives no answer");
 }
 
 /// Same JSON: objects with the same keys in the same order, numbers within `tol`.
