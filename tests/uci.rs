@@ -130,6 +130,17 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
+        // `quit` lets the engine end its Stockfish processes; a kill would leave them behind.
+        if let Some(mut stdin) = self.stdin.take() {
+            let _ = writeln!(stdin, "quit");
+        }
+        let end = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < end {
+            if matches!(self.child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
