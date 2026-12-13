@@ -335,8 +335,6 @@ def run(a):
                 pass
             e.close()
     res["summary"] = summarize(res)
-    if a.out:
-        Path(a.out).write_text(json.dumps(res, indent=1))
     return res
 
 
@@ -456,6 +454,7 @@ def parse_args(argv=None):
     ap.add_argument("--fixtures", help="folder holding e2e/cases.jsonl (default $TOBY_FIXTURES, then tests/fixtures)")
     ap.add_argument("--timeout", type=float, default=600, help="seconds, per wait (load, position)")
     ap.add_argument("--out", help="JSON file")
+    ap.add_argument("--print-json", action="store_true", help="also print the raw JSON on the standard output")
     ap.add_argument("--self-test", action="store_true")
     return ap.parse_args(argv)
 
@@ -465,7 +464,13 @@ def main():
     if a.self_test:
         return self_test()
     res = run(a)
-    print(table(res))
+    print(table(res), flush=True)
+    raw = json.dumps(res, indent=1)
+    if a.out:
+        Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(a.out).write_text(raw)
+    if a.print_json:   # the server's runs bring back their log only: the raw JSON travels in it
+        print("\n```json\n" + raw + "\n```")
     return 2 if res["error"] else 0
 
 
