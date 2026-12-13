@@ -300,8 +300,9 @@ thread count.
   (run from the NotiChess repository). Nothing is compiled on the Mac.
 - A test that needs the models or the full fixtures reads `TOBY_MODELS`,
   `TOBY_FIXTURES`, `STOCKFISH`; without them it is skipped with a message,
-  unless `TOBY_REQUIRE_MODEL=1` (then it fails). The committed subset is
-  always checked.
+  unless `TOBY_REQUIRE_MODEL=1` (then it fails). The full fixtures are
+  required only by `TOBY_REQUIRE_FIXTURES=1`, which the server sets; the CI
+  sets the model only. The committed subset is always checked.
 - A parity test is seen red first (fixtures present, code missing), then
   green.
 

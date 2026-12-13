@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 /// `rating.json` of the committed subset and of `$TOBY_FIXTURES`.
 fn rating_files() -> Vec<Value> {
-    let require = std::env::var("TOBY_REQUIRE_MODEL").as_deref() == Ok("1");
+    let require = std::env::var("TOBY_REQUIRE_FIXTURES").as_deref() == Ok("1");
     let mut roots = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")];
     match std::env::var_os("TOBY_FIXTURES") {
         Some(dir) => roots.push(dir.into()),
