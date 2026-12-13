@@ -126,6 +126,10 @@ impl Net {
                     -> Result<Vec<[f32; 3]>, NetError>;
     /// Thread counts of the processor pools made so far.
     pub fn pools(&self) -> Vec<usize>;
+    /// Makes the pool of `threads` threads now (the child batches', at load).
+    pub fn prepare_pool(&self, threads: usize);
+    /// `f` with tract's executor of `threads` threads installed.
+    pub fn on_threads<R>(&self, threads: usize, f: impl FnOnce() -> R) -> R;
 }
 ```
 
