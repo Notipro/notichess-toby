@@ -1319,8 +1319,10 @@ fn end_to_end() {
         eprintln!("skipped: TOBY_MODELS or STOCKFISH not set");
         return;
     };
+    // The front end's counts: B on `cpu_threads`, the engines' rule on the reference's.
     let threads = search::network_threads(0);
-    let net = Arc::new(Net::load(Path::new(&models), Device::Cpu, threads).expect("network"));
+    let cpu = search::cpu_threads(0);
+    let net = Arc::new(Net::load(Path::new(&models), Device::Cpu, cpu).expect("network"));
     let cases = cases();
     let dumps = by_id("dump.jsonl");
     let every = env_number("TOBY_E2E_EVERY").unwrap_or(1).max(1);
@@ -1343,7 +1345,7 @@ fn end_to_end() {
         .unwrap_or_default();
     let engines = Engines::launch(Path::new(&sf), threads).expect("Stockfish");
     eprintln!(
-        "end to end: {} cases, network threads {threads}, second engine {}, third engine {}",
+        "end to end: {} cases, network threads {cpu}, second engine {}, third engine {}",
         ids.len(),
         engines.spec.is_some(),
         engines.spec3.is_some()
