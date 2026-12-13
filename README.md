@@ -112,8 +112,9 @@ is removed: it is answered, not stored; use `White Rating` and `Black Rating`.
 
 `Network Device`: `GPU` is CUDA on Linux and Windows and Metal on macOS. `Auto`
 (the default) is the processor, for results that do not depend on the
-machine; ask for the graphics card with `GPU` (or `Metal`). When the GPU
-runtime does not answer, the network runs on the processor and says so.
+machine; ask for the graphics card with `GPU` (or `Metal`). With `GPU`, when
+the GPU runtime does not answer, the network runs on the processor and says
+so; an explicit `Metal` that fails is an error.
 
 `Network Threads`: at 0, network B runs on the cores left free by the engines,
 the usable cores minus 2 and at most 8 (never fewer than B's own threads: 2
