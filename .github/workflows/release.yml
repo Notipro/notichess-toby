@@ -150,12 +150,23 @@ jobs:
       - if: matrix.target == 'x86_64-unknown-linux-musl'
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - run: rustup target add ${{ matrix.target }}
+      # The runners have no NVIDIA GPU: a CUDA build runs its tests on the
+      # processor (the CUDA code is only compiled, by --no-run), and its parity
+      # on a GPU is proven on the server. Metal works on the macOS runners, so
+      # the Metal build runs its tests on Metal.
+      - name: Test
+        shell: bash
+        run: |
+          if [ "$FEATURES" = cuda ]; then
+            cargo test --locked --release --target ${{ matrix.target }} --features cuda --no-run
+            cargo test --locked --release --target ${{ matrix.target }}
+          else
+            cargo test --locked --release --target ${{ matrix.target }} ${FEATURES:+--features $FEATURES}
+          fi
+      # After the tests: a CPU-only test build would overwrite the CUDA executable.
       - name: Build
         shell: bash
         run: cargo build --locked --release --target ${{ matrix.target }} ${FEATURES:+--features $FEATURES}
-      - name: Test
-        shell: bash
-        run: cargo test --locked --release --target ${{ matrix.target }} ${FEATURES:+--features $FEATURES}
       - name: Name the executable
         shell: bash
         run: |

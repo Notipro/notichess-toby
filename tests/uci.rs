@@ -673,7 +673,8 @@ fn a_search_shows_the_provisional_block_then_the_final_one() {
     s.send("isready");
     s.until_prefix("readyok");
     s.send("position startpos");
-    s.send("go movetime 5000");
+    // A budget far above any search: a slow runner still reaches the final block.
+    s.send("go movetime 60000");
     let got = s.until_prefix("bestmove");
     let summaries: Vec<&String> = got
         .iter()
