@@ -26,8 +26,8 @@
 //! - The reference's environment overrides (`TOBY2_CHILD_MASS`,
 //!   `TOBY2_CHILD_MIN`, `TOBY2_VALUES_BELOW`, `TOBY2_EVAL_TIMEOUT`,
 //!   `TOBY2_SPEC3_FREE`, `TOBY2_SPEC3_MIN_CORES`, `TOBY2_SF_THREADS`,
-//!   `TOBY2_CHILD_PREFETCH`, `TOBY2_CHILD_THREADS`, ...): their defaults are
-//!   constants here.
+//!   `TOBY2_CHILD_PREFETCH`, ...): their defaults are constants here
+//!   (`TOBY2_CHILD_THREADS` is read).
 //! - The 30 s bound of the per-move W/D/L (`T2_EVAL_TIMEOUT`, against a
 //!   blocked batch): `stop`, and so the timer, end the child batches here
 //!   between two batches, where the reference lets them finish.
@@ -36,10 +36,14 @@
 //!   the reference lets it run and skips the next search's speculation while
 //!   the engine is busy. Same values either way.
 //! - Output-identical speed-ups: the Deepening body pipelining (off on the
-//!   processor in the reference), the larger thread count of the child
-//!   batches (`t2_child_threads`: tract's thread count is set at load).
+//!   processor in the reference). The child batches' larger thread count
+//!   (`t2_child_threads`) is ported; the reference turns it off when another
+//!   torch job may run meanwhile (that pipelining, Toby 1.0's Maia
+//!   prefetch), none of which is ported: it is always on here.
 //! - The final heads do not wait for the child batch (`before_heads`: the
-//!   reference waits so that torch's global thread count is back).
+//!   reference waits so that torch's global thread count is back). tract's
+//!   pools are per pass: the heads run on B's while the batch runs on its
+//!   own, and waiting measured no faster.
 //!
 //! Under a clock (budget of at least `TIMER_MIN_SECONDS`), the timer stops the
 //! search and the fallback answers: near the budget, the answer depends on the
@@ -98,6 +102,13 @@ pub const CHILD_MASS: f64 = 0.99;
 pub const CHILD_MIN: usize = 3;
 /// Children per body pass (`CHILD_BATCH`).
 pub const CHILD_BATCH: usize = 32;
+/// Most threads of a child batch on the processor (`t2_child_threads`).
+pub const CHILD_THREADS_MAX: usize = 8;
+/// Cores a child batch leaves to the two single-thread engines of pass 2.
+const CHILD_THREADS_SPARE: usize = 2;
+/// The reference's override of the child batches' threads
+/// (`T2_CHILD_THREADS`; unset or 0: automatic).
+pub const CHILD_THREADS_ENV: &str = "TOBY2_CHILD_THREADS";
 /// Free cores, besides B's threads and two engines, for the third engine (`T2_SPEC3_FREE`).
 pub const SPEC3_FREE_CORES: usize = 16;
 /// Deepening: weight of the next position's line (`nn/deepening_params.json`, `w`).
@@ -993,6 +1004,27 @@ pub fn network_threads(option: usize) -> usize {
     }
 }
 
+/// `t2_child_threads`: the child batches' threads on the processor: `forced`
+/// (`TOBY2_CHILD_THREADS`), else the usable cores but the two engines' of
+/// pass 2, at most `CHILD_THREADS_MAX`; never fewer than B's `net_threads`.
+pub fn child_threads(net_threads: usize, cores: usize, forced: Option<usize>) -> usize {
+    forced
+        .filter(|&k| k > 0)
+        .unwrap_or_else(|| {
+            cores
+                .saturating_sub(CHILD_THREADS_SPARE)
+                .min(CHILD_THREADS_MAX)
+        })
+        .max(net_threads)
+}
+
+/// `TOBY2_CHILD_THREADS`, when it is a number.
+fn child_threads_from_env() -> Option<usize> {
+    std::env::var(CHILD_THREADS_ENV)
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+}
+
 /// The search's single-thread Stockfish engines, sharing one cache: the main
 /// one, a second with at least 2 cores (speculative pass 2 on B's top 3), a
 /// third with `SPEC3_FREE_CORES` free cores (`t2_spec3_wanted`).
@@ -1370,14 +1402,15 @@ impl Drop for PrefetchRun {
 
 /// `T2Children.on_base` on a thread of its own: B's heads on the pass-1
 /// values, their `child_set` (plus Stockfish's best move), those children's
-/// W/D/L, sent on the channel. `stop`, or the handle dropped, ends the thread
-/// at its next batch. None: the thread could not start.
+/// W/D/L on `threads` threads, sent on the channel. `stop`, or the handle
+/// dropped, ends the thread at its next batch. None: the thread could not start.
 fn spawn_prefetch(
     net: &Arc<Net>,
     game: &Game,
     body: &Body,
     base: &Values,
     ctx: &Context,
+    threads: usize,
     stop: &Arc<AtomicBool>,
 ) -> Option<PrefetchRun> {
     let cancel = Arc::new(AtomicBool::new(false));
@@ -1404,7 +1437,7 @@ fn spawn_prefetch(
                 let extra_moves: Vec<&str> = best_valued(&base).into_iter().collect();
                 let moves = child_set(&enc.uci, &lp, &extra_moves);
                 let halt = || stop.load(Ordering::SeqCst) || own.load(Ordering::SeqCst);
-                children_wdl(&net, &game, &moves, &ctx.child(), &[], &halt)
+                children_wdl(&net, &game, &moves, &ctx.child(), &[], threads, &halt)
             };
             let (got, error) = match run() {
                 Ok(got) => (got, None),
@@ -1423,14 +1456,16 @@ fn spawn_prefetch(
 }
 
 /// `Toby2Net.child_wdl` on the moves of `moves` that neither end the game
-/// nor are in `have`: (W, D, L) of the root mover, batches of `CHILD_BATCH`.
-/// `halt` is read before each batch (then `SearchError::Stopped`).
+/// nor are in `have`: (W, D, L) of the root mover, batches of `CHILD_BATCH`
+/// on `threads` threads of the processor. `halt` is read before each batch
+/// (then `SearchError::Stopped`).
 fn children_wdl(
     net: &Net,
     game: &Game,
     moves: &[String],
     ctx_child: &Context,
     have: &[(String, [f64; 3])],
+    threads: usize,
     halt: &dyn Fn() -> bool,
 ) -> Result<Vec<(String, [f64; 3])>, SearchError> {
     let position = game.position();
@@ -1457,8 +1492,8 @@ fn children_wdl(
             child.push(*m);
             planes.extend(encoding::encode(&child, fmt).planes);
         }
-        let tokens = net.body(&planes, &extra.repeat(n), n)?;
-        let wdl = net.value(&tokens, &MASKED_SUMMARY.repeat(n))?;
+        let tokens = net.body_on(&planes, &extra.repeat(n), n, threads)?;
+        let wdl = net.value_on(&tokens, &MASKED_SUMMARY.repeat(n), threads)?;
         for ((u, _), row) in part.iter().zip(wdl) {
             // The child's (loss, draw, win) is the root mover's (W, D, L).
             out.push(((*u).clone(), softmax3(row).map(f64::from)));
@@ -1475,20 +1510,30 @@ pub struct Searcher {
     label: Vec<(String, String)>,
     /// Where the dump lines go (`TOBY2_DUMP`), None: no dump.
     dump: Option<PathBuf>,
+    /// The child batches' threads on the processor (`child_threads`).
+    child_threads: usize,
 }
 
 impl Searcher {
     /// `engines` None: no Stockfish, B answers alone with its value inputs
     /// masked (the reference says so). `label`: the keys and values the path
     /// line starts with (`network`, `sha256`, `source_model`, `runtime`,
-    /// `device`, `dtype` of `Toby2Net.label`). The dump file is `TOBY2_DUMP`'s.
+    /// `device`, `dtype` of `Toby2Net.label`). The dump file is `TOBY2_DUMP`'s,
+    /// the child batches' threads `TOBY2_CHILD_THREADS`'s.
     pub fn new(net: Arc<Net>, engines: Option<Engines>, label: Vec<(String, String)>) -> Searcher {
+        let child_threads = child_threads(net.threads(), usable_cores(), child_threads_from_env());
         Searcher {
             net,
             engines,
             label,
             dump: dump::path_from_env(),
+            child_threads,
         }
+    }
+
+    /// The child batches' threads on the processor (a GPU ignores it).
+    pub fn child_threads(&self) -> usize {
+        self.child_threads
     }
 
     /// Sends the dump lines to `path` instead (None: no dump).
@@ -1699,7 +1744,7 @@ impl Searcher {
                 .map_err(|_| SearchError::Thread)?
         };
         let prefetch = if children {
-            spawn_prefetch(&self.net, game, &body, &base, ctx, stop)
+            spawn_prefetch(&self.net, game, &body, &base, ctx, self.child_threads, stop)
         } else {
             None
         };
@@ -1765,7 +1810,15 @@ impl Searcher {
         tm.push(("children_prefetch", pre.seconds));
         let moves = final_child_moves(&ans.legal, &ans.logp, values);
         let halt = || stop.load(Ordering::SeqCst);
-        let after = children_wdl(&self.net, game, &moves, &ctx.child(), &pre.got, &halt)?;
+        let after = children_wdl(
+            &self.net,
+            game,
+            &moves,
+            &ctx.child(),
+            &pre.got,
+            self.child_threads,
+            &halt,
+        )?;
         let position = game.position();
         let legal = position.legal_moves();
         let mut raw = Vec::with_capacity(moves.len());

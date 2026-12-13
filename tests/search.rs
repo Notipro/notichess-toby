@@ -1198,6 +1198,93 @@ fn line_key(v: &Value) -> (bool, String) {
     }
 }
 
+/// `t2_child_threads`: the usable cores but two, at most 8, never fewer than
+/// B's threads; `TOBY2_CHILD_THREADS` (0: automatic) replaces the cores'
+/// count, never B's floor.
+#[test]
+fn child_threads_follow_the_reference() {
+    for (net, cores, forced, want) in [
+        (2, 8, None, 6),
+        (2, 16, None, 8),
+        (2, 4, None, 2),
+        (1, 2, None, 1),
+        (4, 5, None, 4),
+        (2, 8, Some(12), 12),
+        (2, 8, Some(1), 2),
+        (2, 8, Some(0), 6),
+    ] {
+        assert_eq!(
+            search::child_threads(net, cores, forced),
+            want,
+            "B {net}, {cores} cores, forced {forced:?}"
+        );
+    }
+}
+
+/// A search with the per-move W/D/L runs its child batches on the
+/// searcher's child threads: their pool, absent before, is there after.
+#[test]
+fn child_batches_run_on_the_child_threads() {
+    let require = std::env::var("TOBY_REQUIRE_MODEL").as_deref() == Ok("1");
+    let (Some(models), Some(sf)) = (
+        std::env::var_os("TOBY_MODELS"),
+        std::env::var_os("STOCKFISH"),
+    ) else {
+        assert!(
+            !require,
+            "TOBY_REQUIRE_MODEL=1 but TOBY_MODELS or STOCKFISH is not set"
+        );
+        eprintln!("skipped: TOBY_MODELS or STOCKFISH not set");
+        return;
+    };
+    let threads = search::network_threads(0);
+    let net = Arc::new(Net::load(Path::new(&models), Device::Cpu, threads).expect("network"));
+    let engines = Engines::launch(Path::new(&sf), threads).expect("Stockfish");
+    let searcher = Searcher::new(Arc::clone(&net), Some(engines), Vec::new());
+    let k = searcher.child_threads().min(search::usable_cores());
+    let before = net.pools();
+    let game = common::game_of(&serde_json::json!({"root_fen": "startpos", "moves": []}));
+    let settings = Settings {
+        white_rating: 1500,
+        black_rating: 1500,
+        source: RatingSource::Fide,
+        cadence: Cadence::Classical,
+        base: None,
+        increment: None,
+        move_evals: true,
+        position_eval: PositionEval::Network,
+        deepening: false,
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let answer = searcher
+        .search(&game, &settings, &Go::default(), &stop)
+        .expect("search")
+        .expect("an answer");
+    let children = answer.children.expect("the per-move W/D/L");
+    let after = net.pools();
+    eprintln!(
+        "B on {} threads, child batches on {k}: pools {before:?} before, {after:?} after, {} children",
+        net.threads(),
+        children.prefetched + children.computed_after
+    );
+    assert!(
+        children.prefetched + children.computed_after > 0,
+        "no child batch"
+    );
+    if k <= net.threads() {
+        eprintln!("child threads = B's on this machine: nothing more to check");
+        return;
+    }
+    assert!(
+        !before.contains(&k),
+        "a pool of {k} threads before the search"
+    );
+    assert!(
+        after.contains(&k),
+        "the child batches did not run on {k} threads"
+    );
+}
+
 fn env_number(k: &str) -> Option<usize> {
     std::env::var(k).ok().and_then(|v| v.parse().ok())
 }

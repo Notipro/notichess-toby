@@ -6,15 +6,23 @@
 //! their sha256, prepared once at load (symbolic batch `B` and move count
 //! `L`), tried on a dummy position, then run as they are: every output is the
 //! graph's own, in the reference order; the host does the rest.
+//!
+//! On the processor the plans hold no thread pool: each pass installs one
+//! for its own duration (tract's thread-local executor), B's by default, or
+//! another count for the child batches (`body_on`, `value_on`), as the
+//! reference changes torch's thread count around them. Same plans, same
+//! numbers to the bit: tract splits a matrix product by output tiles, never
+//! along a sum.
 
 use std::fmt;
 use std::fs::File;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use tract_onnx::prelude::multithread::Executor;
+use tract_onnx::prelude::multithread::{multithread_tract_scope, Executor};
 use tract_onnx::prelude::*;
 
 use crate::encoding::{CONTEXT, PLANES};
@@ -211,7 +219,14 @@ pub struct Net {
     meta: NetMeta,
     /// The models folder, hidden from the messages.
     dir: PathBuf,
+    device: Device,
+    /// B's threads on the processor, at most the machine's.
+    threads: usize,
+    /// The level model's plan options: B's pool (`run_options`).
     options: RunOptions,
+    /// Processor pools by thread count: B's from the load, the others made
+    /// at their first pass and kept.
+    pools: Mutex<Vec<(usize, Executor)>>,
     body: Box<dyn Runnable>,
     policy: Box<dyn Runnable>,
     value: Box<dyn Runnable>,
@@ -229,7 +244,8 @@ impl fmt::Debug for Net {
 impl Net {
     /// Reads the three graphs and the meta from `dir`, checks their sha256.
     /// `threads`: threads of the matrix products on the CPU (0 or 1: one, at
-    /// most the machine's); a GPU ignores it.
+    /// most the machine's) for every pass not given its own count; a GPU
+    /// ignores it.
     pub fn load(dir: &Path, device: Device, threads: usize) -> Result<Net, NetError> {
         let runtime = runtime(device, dir)?;
         let meta = read_meta(dir)?;
@@ -242,11 +258,18 @@ impl Net {
         ] {
             check_sha256(dir, file, expected)?;
         }
+        let threads = capped(threads).max(1);
         let options = run_options(device, threads);
+        let pools = options
+            .executor
+            .iter()
+            .map(|pool| (threads, pool.clone()))
+            .collect();
         let e = meta.embedding;
         let (f32_, i64_) = (DatumType::F32, DatumType::I64);
+        // Without a pool of their own: each pass installs its pool (`run_on`).
         let load_graph = |file: &str, inputs: &[(&str, DatumType, String)]| {
-            prepare(dir, file, inputs, runtime, &options)
+            prepare(dir, file, inputs, runtime, &RunOptions::default())
         };
         let body = load_graph(
             BODY_FILE,
@@ -282,7 +305,10 @@ impl Net {
                 source_sha256: meta.source_sha256,
             },
             dir: dir.to_path_buf(),
+            device,
+            threads,
             options,
+            pools: Mutex::new(pools),
             body,
             policy,
             value,
@@ -301,8 +327,69 @@ impl Net {
         &self.options
     }
 
+    /// B's threads on the processor (at most the machine's).
+    pub fn threads(&self) -> usize {
+        self.threads
+    }
+
+    /// Thread counts of the processor pools made so far, each read from its
+    /// pool: B's (more than one thread), then one per count a pass asked for.
+    pub fn pools(&self) -> Vec<usize> {
+        let pools = self.pools.lock().unwrap_or_else(PoisonError::into_inner);
+        pools
+            .iter()
+            .map(|(_, pool)| match pool {
+                Executor::MultiThread(p) => p.current_num_threads(),
+                _ => 1,
+            })
+            .collect()
+    }
+
+    /// The executor of a pass on `threads` threads: None on a GPU, else one
+    /// thread, or the pool of that count (made at its first use, then kept).
+    fn executor(&self, threads: usize) -> Option<Executor> {
+        let threads = capped(threads);
+        if self.device != Device::Cpu {
+            return None;
+        }
+        if threads <= 1 {
+            return Some(Executor::SingleThread);
+        }
+        let mut pools = self.pools.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, pool)) = pools.iter().find(|(n, _)| *n == threads) {
+            return Some(pool.clone());
+        }
+        let pool = Executor::multithread(threads);
+        pools.push((threads, pool.clone()));
+        Some(pool)
+    }
+
+    /// One pass of `plan` on `threads` threads of the processor.
+    fn run_on(
+        &self,
+        plan: &dyn Runnable,
+        inputs: TVec<TValue>,
+        threads: usize,
+    ) -> Result<TVec<TValue>, NetError> {
+        match self.executor(threads) {
+            Some(pool) => multithread_tract_scope(pool, || run(plan, inputs, &self.dir)),
+            None => run(plan, inputs, &self.dir),
+        }
+    }
+
     /// `planes`: batch * 112 * 64, `extra`: batch * 36.
     pub fn body(&self, planes: &[f32], extra: &[f32], batch: usize) -> Result<Tokens, NetError> {
+        self.body_on(planes, extra, batch, self.threads)
+    }
+
+    /// `body` on `threads` threads of the processor (a GPU ignores it).
+    pub fn body_on(
+        &self,
+        planes: &[f32],
+        extra: &[f32],
+        batch: usize,
+        threads: usize,
+    ) -> Result<Tokens, NetError> {
         let embedding = self.meta.embedding;
         let sizes = batch > 0
             && Some(planes.len()) == batch.checked_mul(PLANES * SQUARES)
@@ -320,13 +407,13 @@ impl Net {
                 ),
             });
         };
-        let out = run(
+        let out = self.run_on(
             &*self.body,
             tvec![
                 tensor(&[batch, PLANES, 8, 8], planes)?,
                 tensor(&[batch, CONTEXT], extra)?,
             ],
-            &self.dir,
+            threads,
         )?;
         let data = floats(&out, 0, out_len)?;
         Ok(Tokens {
@@ -383,7 +470,7 @@ impl Net {
         }
         let width = SQUARES * tokens.embedding;
         let x = &tokens.data[index * width..(index + 1) * width];
-        let out = run(
+        let out = self.run_on(
             &*self.policy,
             tvec![
                 tensor(&[1, SQUARES, tokens.embedding], x)?,
@@ -393,7 +480,7 @@ impl Net {
                 tensor(&[l, MOVE_FEATURES], fr)?,
                 tensor(&[1, SUMMARY], summ)?,
             ],
-            &self.dir,
+            self.threads,
         )?;
         let logits = floats(&out, 0, l)?;
         let w = floats(&out, 1, WDL)?;
@@ -405,19 +492,29 @@ impl Net {
 
     /// Value head on every position of `tokens`; `summ`: batch * 6.
     pub fn value(&self, tokens: &Tokens, summ: &[f32]) -> Result<Vec<[f32; 3]>, NetError> {
+        self.value_on(tokens, summ, self.threads)
+    }
+
+    /// `value` on `threads` threads of the processor (a GPU ignores it).
+    pub fn value_on(
+        &self,
+        tokens: &Tokens,
+        summ: &[f32],
+        threads: usize,
+    ) -> Result<Vec<[f32; 3]>, NetError> {
         let batch = tokens.batch;
         if Some(summ.len()) != batch.checked_mul(SUMMARY) {
             return Err(NetError::Input {
                 reason: format!("value: batch {batch}, {} summary values", summ.len()),
             });
         }
-        let out = run(
+        let out = self.run_on(
             &*self.value,
             tvec![
                 tensor(&[batch, SQUARES, tokens.embedding], &tokens.data)?,
                 tensor(&[batch, SUMMARY], summ)?,
             ],
-            &self.dir,
+            threads,
         )?;
         let w = floats(&out, 0, batch * WDL)?;
         Ok(w.chunks_exact(WDL).map(|c| [c[0], c[1], c[2]]).collect())
@@ -451,15 +548,19 @@ impl Net {
     }
 }
 
-/// Options of the plans: on the CPU, a pool of `threads` threads (at most
-/// the machine's) for the matrix products; a GPU runs them itself.
+/// The level model's plan options: on the CPU, a pool of `threads` threads
+/// (at most the machine's) for the matrix products; a GPU runs them itself.
 fn run_options(device: Device, threads: usize) -> RunOptions {
-    let cores = std::thread::available_parallelism().map_or(threads, |n| n.get());
-    let threads = threads.min(cores);
+    let threads = capped(threads);
     RunOptions {
         executor: (device == Device::Cpu && threads > 1).then(|| Executor::multithread(threads)),
         ..RunOptions::default()
     }
+}
+
+/// `threads`, at most the machine's.
+fn capped(threads: usize) -> usize {
+    std::thread::available_parallelism().map_or(threads, |n| threads.min(n.get()))
 }
 
 /// tract's runtime for `device`; the GPU ones exist only with their feature.
