@@ -263,6 +263,7 @@ pairs (hashfull is printed after one second only) and the lines with
 | network on CPU | probabilities 3e-4 absolute and 5e-3 in log above 1e-6; WDL and child WDL 2.5e-4 |
 | end to end | same candidates, valued moves and best move on at least 99.5 % of the positions, every difference explained by a tie within the network tolerance |
 | GPU (Metal, CUDA) | probabilities 1e-3 absolute |
+| level curve (`toby level`, values printed with `.4f`) | 1.1e-3 absolute on CPU, 2.1e-3 on GPU; move probabilities 1e-4 on CPU; searched values identical |
 
 The network tolerances were measured once on the full set (7264 positions,
 tract 0.23.10) and fixed at about twice the CPU maxima:
