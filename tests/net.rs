@@ -588,12 +588,13 @@ fn thread_counts_give_the_same_numbers() {
         .iter()
         .flat_map(|p| f32s(&p.net["masked"]["summ"]))
         .collect();
+    let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<u32>>();
     let pass = |threads: usize| {
         let tokens = net
             .body_on(&planes, &extra, CHILD_BATCH, threads)
             .expect("body");
         let wdl = net.value_on(&tokens, &summ, threads).expect("value");
-        (tokens.data().to_vec(), wdl)
+        (bits(tokens.data()), bits(wdl.as_flattened()))
     };
     let one = pass(1);
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
