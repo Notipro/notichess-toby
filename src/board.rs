@@ -1004,7 +1004,8 @@ impl Position {
         self.generate_legal_moves(ALL, ALL)
     }
 
-    /// python-chess `is_legal`, which accepts exactly the generated moves.
+    /// A move among the generated ones, as `legal_moves` writes it: castling is the
+    /// king's two-square move. `e1h1` is not accepted here; `parse_uci` converts it.
     pub fn is_legal(&self, m: Move) -> bool {
         self.legal_moves().contains(&m)
     }

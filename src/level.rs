@@ -16,12 +16,17 @@
 //! # API for the facade (lot 6)
 //!
 //! ```ignore
-//! let service = LevelService::load(net.clone(), &models_dir, Device::Cpu)?;
+//! // A missing or broken level head does not stop the engine: the commands
+//! // answer with its reason, as the reference does.
+//! let service = LevelService::load(net.clone(), &models_dir, net_device).map_err(|e| e.to_string());
 //! // `toby level move ...`, and the same line queued in `toby batch`:
-//! match level::parse_command(&tokens) {
-//!     Ok(req) => service.answer(&game, &req, level::default_cadence(time_control), Some(&search)),
-//!     Err(text) => level::error_lines(&text),
-//! }
+//! let lines = match (&service, level::parse_command(&tokens)) {
+//!     (_, Err(text)) => level::error_lines(&text),
+//!     (Err(reason), Ok(_)) => level::error_lines(reason),
+//!     (Ok(service), Ok(req)) => {
+//!         service.answer(&game, &req, level::default_cadence(time_control), Some(&search))
+//!     }
+//! };
 //! ```
 //!
 //! `answer` never fails: it returns the `info string toby level ...` lines to
@@ -105,6 +110,76 @@ impl From<NetError> for LevelError {
     }
 }
 
+/// Python's `repr` of a `str` for the texts of the reference's errors.
+fn py_repr(text: &str) -> String {
+    let quote = if text.contains('\'') && !text.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
+    let mut out = String::from(quote);
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c == quote => {
+                out.push('\\');
+                out.push(c);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push(quote);
+    out
+}
+
+fn is_square_name(s: &[char]) -> bool {
+    s.len() == 2 && ('a'..='h').contains(&s[0]) && ('1'..='8').contains(&s[1])
+}
+
+/// python-chess 1.11.2 `Move.from_uci`, with its error texts. A drop (`P@e4`)
+/// is a valid move of the library and never a legal one: it gives the text of
+/// an illegal move.
+fn uci_move(uci: &str) -> Result<Move, LevelError> {
+    let c: Vec<char> = uci.chars().collect();
+    let invalid = || format!("invalid uci: {}", py_repr(uci));
+    if uci == "0000" {
+        return Ok(Move::NULL);
+    }
+    if c.len() == 4 && c[1] == '@' {
+        let piece = c[0]
+            .to_lowercase()
+            .next()
+            .is_some_and(|p| "pnbrqk".contains(p));
+        return refused(if piece && is_square_name(&c[2..]) {
+            format!("illegal move {uci}")
+        } else {
+            invalid()
+        });
+    }
+    if !(4..=5).contains(&c.len()) {
+        return refused(format!(
+            "expected uci string to be of length 4 or 5: {}",
+            py_repr(uci)
+        ));
+    }
+    if !is_square_name(&c[0..2])
+        || !is_square_name(&c[2..4])
+        || c.get(4).is_some_and(|p| !"pnbrqk".contains(*p))
+    {
+        return refused(invalid());
+    }
+    if c[0..2] == c[2..4] {
+        return refused(format!(
+            "invalid uci (use 0000 for null moves): {}",
+            py_repr(uci)
+        ));
+    }
+    Move::from_uci(uci).map_err(|_| LevelError::Refused(invalid()))
+}
+
 fn refused<T>(text: impl Into<String>) -> Result<T, LevelError> {
     Err(LevelError::Refused(text.into()))
 }
@@ -122,25 +197,42 @@ pub struct LevelRequest {
     pub played: Option<i32>,
     /// Lower-case, checked by `answer` (classical, rapid, blitz).
     pub cadence: Option<String>,
-    pub dist: Option<i32>,
+    pub dist: Option<i64>,
 }
 
 const USAGE: &str = "usage: toby level move <uci> [best <cp> played <cp>] [cadence classical|rapid|blitz] [dist <elo>]";
 
 /// Python's `int(float(text))`.
-fn int_of_float(text: &str) -> Result<i32, String> {
-    let v: f64 = text
-        .trim()
-        .parse()
-        .map_err(|_| format!("could not convert string to float: '{text}'"))?;
+fn int_of_float(text: &str) -> Result<i64, String> {
+    let bad = || format!("could not convert string to float: {}", py_repr(text));
+    // `float()` takes `_` between two digits only (`1_000`).
+    let t = text.trim();
+    let chars: Vec<char> = t.chars().collect();
+    let sound = chars.iter().enumerate().all(|(i, &c)| {
+        c != '_'
+            || (i > 0
+                && chars[i - 1].is_ascii_digit()
+                && chars.get(i + 1).is_some_and(char::is_ascii_digit))
+    });
+    let v: f64 = if sound {
+        t.replace('_', "").parse().ok()
+    } else {
+        None
+    }
+    .ok_or_else(bad)?;
     if v.is_nan() {
         return Err("cannot convert float NaN to integer".to_string());
     }
     if v.is_infinite() {
         return Err("cannot convert float infinity to integer".to_string());
     }
-    // ponytail: saturates beyond i32, Python's int is unbounded; no real value is that large.
-    Ok(v.trunc() as i32)
+    // ponytail: saturates beyond i64, Python's int is unbounded; no real value is that large.
+    Ok(v.trunc() as i64)
+}
+
+/// A value in centipawns, saturating (no real value is beyond i32).
+fn to_cp(v: i64) -> i32 {
+    v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
 /// `toby_uci.parse_level`: the tokens of the whole command (`toby level move
@@ -157,8 +249,8 @@ pub fn parse_command(tokens: &[&str]) -> Result<LevelRequest, String> {
     while let Some(&key) = rest.first() {
         let value = rest.get(1).copied().ok_or("list index out of range");
         match key {
-            "best" => req.best = Some(int_of_float(value?)?),
-            "played" => req.played = Some(int_of_float(value?)?),
+            "best" => req.best = Some(to_cp(int_of_float(value?)?)),
+            "played" => req.played = Some(to_cp(int_of_float(value?)?)),
             "cadence" => req.cadence = Some(value?.to_lowercase()),
             "dist" => req.dist = Some(int_of_float(value?)?),
             _ => return Err(format!("unknown keyword {key}")),
@@ -253,7 +345,7 @@ pub fn curve_line(uci: &str, curve: &[f32]) -> String {
 }
 
 /// `info string toby dist <elo> <uci> <p> ...`, most probable first, legal order on a tie.
-pub fn dist_line(elo: i32, dist: &[(String, f32)]) -> String {
+pub fn dist_line(elo: i64, dist: &[(String, f32)]) -> String {
     let mut order: Vec<&(String, f32)> = dist.iter().collect();
     // Python's `sorted(key=-p)` is stable, so is this sort.
     order.sort_by(|a, b| f64::from(b.1).total_cmp(&f64::from(a.1)));
@@ -504,6 +596,9 @@ pub struct LevelService {
 }
 
 impl LevelService {
+    /// `device` must be the one `net` was loaded with: the graph shares the
+    /// `Net`'s run options (its CPU pool), which GPU runs do not have; the
+    /// other device would run the level graph on a single thread.
     pub fn load(net: Arc<Net>, dir: &Path, device: Device) -> Result<LevelService, NetError> {
         let level = LevelNet::load(dir, device, net.run_options(), net.meta().embedding)?;
         Ok(LevelService { net, level })
@@ -580,13 +675,12 @@ impl LevelService {
         cadence: &str,
         best: Option<i32>,
         played: Option<i32>,
-        dist_elo: Option<i32>,
+        dist_elo: Option<i64>,
     ) -> Result<LevelCurve, LevelError> {
         let cad =
             cadence_of(cadence).ok_or_else(|| LevelError::Refused(format!("cadence {cadence}")))?;
         let position = game.position();
-        let m = Move::from_uci(uci)
-            .map_err(|_| LevelError::Refused(format!("invalid uci: '{uci}'")))?;
+        let m = uci_move(uci)?;
         let moves = position.legal_moves();
         let Some(j) = moves.iter().position(|&x| x == m) else {
             return refused(format!("illegal move {uci}"));
@@ -644,7 +738,7 @@ impl LevelService {
         let dist = match dist_elo {
             None => None,
             Some(elo) => {
-                let rbf = encoding::rating_rbf(f64::from(elo));
+                let rbf = encoding::rating_rbf(elo as f64);
                 let d = self.level.run(&base, &xf, &xt, &xm, &rbf, &ctx)?;
                 let p = log_softmax(&d.moves[..n]);
                 Some(
@@ -688,9 +782,10 @@ impl LevelService {
         if cadence_of(cadence).is_none() {
             return refused(format!("cadence {cadence}"));
         }
-        let m = Move::from_uci(&req.uci)
-            .map_err(|_| LevelError::Refused(format!("invalid uci: '{}'", req.uci)))?;
-        if !game.position().is_legal(m) {
+        // The reference's first test: `parse_uci` takes `e1h1` exactly when that castling is
+        // legal. `curve` then looks the raw move up (the reference's `v[u]` and `moves.index`).
+        let m = uci_move(&req.uci)?;
+        if m.is_null() || game.position().parse_uci(&req.uci).is_err() {
             return refused(format!("illegal move {}", req.uci));
         }
         let (mut best, mut played, mut mode) = (req.best, req.played, ValuesMode::Given);

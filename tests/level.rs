@@ -9,6 +9,7 @@
 //! `TOBY_REQUIRE_MODEL=1`. `--nocapture` prints the measured maxima.
 
 use notichess_toby::board::{Game, Position};
+use notichess_toby::encoding::Cadence;
 use notichess_toby::level::{
     self, ctx_vec, dist_line, end_line, error_lines, format_g6, loss_bin, parse_command, ply,
     LevelNet, LevelRequest, LevelService, ValuesMode, LEVEL_FILE,
@@ -20,13 +21,21 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock};
 use tract_onnx::prelude::RunOptions;
 
-/// Curve values: the network's log tolerance (5e-4, CONTRACT.md) for each of
-/// the two summed terms, plus the rounding of `.4f`. GPUs: 1e-3 per term.
+/// The CONTRACT.md line "level curve": 1.1e-3 absolute on CPU, 2.1e-3 on GPU (the two
+/// summed network terms at their own tolerance, plus the rounding of `.4f`).
 #[cfg(not(any(feature = "cuda", feature = "metal")))]
-const CURVE_TOL: f64 = 2.0 * 5e-4 + 1e-4;
+const CURVE_TOL: f64 = 1.1e-3;
 #[cfg(any(feature = "cuda", feature = "metal"))]
-const CURVE_TOL: f64 = 2.0 * 1e-3 + 1e-4;
-/// Probabilities of a `dist` line (CONTRACT.md: 1e-4 absolute).
+const CURVE_TOL: f64 = 2.1e-3;
+/// The move term alone, unrounded (mode "values none"): about twice the CPU maximum measured
+/// on the full set (1.02e-3), as CONTRACT.md fixes its tolerances; the parity test prints the
+/// maximum it measures. Well inside the network's 5e-3 in log.
+#[cfg(not(any(feature = "cuda", feature = "metal")))]
+const TERM_TOL: f64 = 2e-3;
+#[cfg(any(feature = "cuda", feature = "metal"))]
+const TERM_TOL: f64 = 4e-3;
+/// Move probabilities of a `dist` line: 1e-4 on CPU (the "level curve" line), the GPU row of
+/// the network tolerances (1e-3) on GPU.
 #[cfg(not(any(feature = "cuda", feature = "metal")))]
 const PROB_TOL: f64 = 1e-4;
 #[cfg(any(feature = "cuda", feature = "metal"))]
@@ -159,6 +168,40 @@ fn command_parsing() {
 }
 
 #[test]
+fn default_cadence_follows_the_time_control() {
+    assert_eq!(level::default_cadence(Cadence::Rapid), "rapid");
+    assert_eq!(level::default_cadence(Cadence::Blitz), "blitz");
+    assert_eq!(level::default_cadence(Cadence::Classical), "classical");
+    // Bullet is not a cadence of the level model: classical.
+    assert_eq!(level::default_cadence(Cadence::Bullet), "classical");
+}
+
+#[test]
+fn float_syntax_of_the_values() {
+    let p = |s: &str| parse_command(&s.split_whitespace().collect::<Vec<_>>());
+    // Python's `float()`: `_` between digits, exponent, sign, dot forms; `int()` truncates.
+    let req = p("toby level move e2e4 best 1_000 played -1e2 dist 1e10").expect("parsed");
+    assert_eq!(
+        (req.best, req.played, req.dist),
+        (Some(1000), Some(-100), Some(10_000_000_000))
+    );
+    assert_eq!(
+        p("toby level move e2e4 best +.5e1 played 5.").map(|r| (r.best, r.played)),
+        Ok((Some(5), Some(5)))
+    );
+    for bad in ["_1", "1_", "1__0", "1_.5"] {
+        assert_eq!(
+            p(&format!("toby level move e2e4 best {bad}")),
+            Err(format!("could not convert string to float: '{bad}'"))
+        );
+    }
+    assert_eq!(
+        dist_line(10_000_000_000, &[]),
+        "info string toby dist 10000000000"
+    );
+}
+
+#[test]
 fn output_lines() {
     assert_eq!(
         end_line(ValuesMode::Searched {
@@ -232,6 +275,92 @@ fn service() -> Option<&'static LevelService> {
         .as_ref()
 }
 
+/// The error line of a command on `fen` (no values to search, none given).
+fn error_of(
+    service: &LevelService,
+    fen: &str,
+    command: &str,
+    search: Option<level::Search<'_>>,
+) -> String {
+    let game = Game::from_position_command(&format!("fen {fen}")).expect("fen");
+    let tokens: Vec<&str> = command.split_whitespace().collect();
+    let req = parse_command(&tokens).expect("command");
+    let lines = service.answer(&game, &req, "classical", search);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    lines[0]
+        .strip_prefix("info string toby level error ")
+        .unwrap_or_else(|| panic!("not an error: {lines:?}"))
+        .to_string()
+}
+
+const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+/// `Move.from_uci` (python-chess 1.11.2) and the legality test: the reference's texts.
+#[test]
+fn move_errors_in_the_reference_words() {
+    let Some(service) = service() else {
+        return;
+    };
+    let e = |uci: &str| error_of(service, START, &format!("toby level move {uci}"), None);
+    assert_eq!(
+        e("e2e"),
+        "expected uci string to be of length 4 or 5: 'e2e'"
+    );
+    assert_eq!(
+        e("e2e4e4"),
+        "expected uci string to be of length 4 or 5: 'e2e4e4'"
+    );
+    assert_eq!(e("e2e2"), "invalid uci (use 0000 for null moves): 'e2e2'");
+    assert_eq!(e("e2z4"), "invalid uci: 'e2z4'");
+    assert_eq!(e("e7e8x"), "invalid uci: 'e7e8x'");
+    assert_eq!(e("X@e4"), "invalid uci: 'X@e4'");
+    assert_eq!(e("P@e4"), "illegal move P@e4");
+    assert_eq!(e("0000"), "illegal move 0000");
+    assert_eq!(e("e2e5"), "illegal move e2e5");
+}
+
+/// Castling written king takes rook: the first test accepts it exactly when the castling is
+/// legal, then `curve` refuses the raw move (the reference's `v[u]` and `moves.index`).
+#[test]
+fn castling_written_king_takes_rook() {
+    let Some(service) = service() else {
+        return;
+    };
+    let legal = "r3k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R w KQkq - 0 1";
+    let blocked = "r3k2r/pppppppp/8/8/8/8/PPPPPPPP/RN2K2R w KQkq - 0 1";
+    let valued = |_: &Game| {
+        Ok(Some(vec![
+            ("e1g1".to_string(), 10),
+            ("a2a3".to_string(), 20),
+        ]))
+    };
+    // Searched values are keyed by the standard castling: `e1h1` has none.
+    assert_eq!(
+        error_of(
+            service,
+            legal,
+            "toby level move e1h1",
+            Some(&valued as level::Search<'_>)
+        ),
+        "'e1h1'"
+    );
+    // Given values: the raw move is not among the legal ones.
+    assert_eq!(
+        error_of(service, legal, "toby level move e1h1 best 0 played 0", None),
+        "illegal move e1h1"
+    );
+    // Castling illegal (a piece between): refused at the first test.
+    assert_eq!(
+        error_of(
+            service,
+            blocked,
+            "toby level move e1a1 best 0 played 0",
+            None
+        ),
+        "illegal move e1a1"
+    );
+}
+
 fn strings(v: &Value) -> Vec<&str> {
     v.as_array()
         .map(|a| a.iter().filter_map(Value::as_str).collect())
@@ -293,12 +422,14 @@ fn blocks_by_item(row: &Value) -> Vec<Vec<&str>> {
     out
 }
 
+/// The default cadence of a row: its Time Control option through `level::default_cadence`.
 fn default_cadence_of(options: &Value) -> &'static str {
-    match options["Time Control"].as_str() {
-        Some("Rapid") => "rapid",
-        Some("Blitz") => "blitz",
-        _ => "classical",
-    }
+    level::default_cadence(match options["Time Control"].as_str() {
+        Some("Rapid") => Cadence::Rapid,
+        Some("Blitz") => Cadence::Blitz,
+        Some("Bullet") => Cadence::Bullet,
+        _ => Cadence::Classical,
+    })
 }
 
 /// `elo value elo value ...` after the first `skip` words.
@@ -349,9 +480,38 @@ fn game_of(item: &Value) -> Game {
 /// The rows of `level.jsonl` in every fixture set (committed subset, then
 /// `$TOBY_FIXTURES`). Self-contained rows (each item carries its FEN): no join
 /// with `cases.jsonl`, unlike `common::fixtures`.
+fn require_fixtures() -> bool {
+    std::env::var("TOBY_REQUIRE_FIXTURES").as_deref() == Ok("1")
+}
+
+/// The full set of references (`$TOBY_FIXTURES`) when it holds a `level.jsonl`.
+fn full_set() -> Option<PathBuf> {
+    let dir = PathBuf::from(std::env::var_os("TOBY_FIXTURES")?);
+    let has = std::fs::read_dir(&dir)
+        .map(|d| d.flatten().any(|e| e.path().join("level.jsonl").exists()))
+        .unwrap_or(false);
+    has.then_some(dir)
+}
+
 fn level_rows() -> Vec<Value> {
     let mut roots = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")];
-    roots.extend(std::env::var_os("TOBY_FIXTURES").map(PathBuf::from));
+    match full_set() {
+        Some(dir) => roots.push(dir),
+        None => {
+            assert!(
+                !require_fixtures(),
+                "TOBY_REQUIRE_FIXTURES=1 but TOBY_FIXTURES holds no full set with a level.jsonl"
+            );
+            eprintln!(
+                "full set absent: checking the committed subset{}",
+                if require_model() {
+                    " with the real model"
+                } else {
+                    ""
+                }
+            );
+        }
+    }
     let mut out = Vec::new();
     for root in roots {
         let mut sets: Vec<PathBuf> = std::fs::read_dir(&root)
@@ -371,10 +531,50 @@ fn level_rows() -> Vec<Value> {
             }));
         }
     }
+    assert!(
+        !out.is_empty() || !require_model(),
+        "TOBY_REQUIRE_MODEL=1 but no level.jsonl"
+    );
     if out.is_empty() {
         eprintln!("skipped: no level.jsonl");
     }
     out
+}
+
+/// The mode "values none" (the move term alone) against `detail.move` of the reference,
+/// unrounded, for every answered command.
+fn values_none_term(
+    service: &LevelService,
+    row: &Value,
+    at: usize,
+    item: &Value,
+    id: &str,
+    worst: &mut f64,
+) {
+    let detail = &row["detail"][at];
+    let Some(want) = detail["move"].as_array() else {
+        return;
+    };
+    let tokens: Vec<&str> = item["command"]
+        .as_str()
+        .expect("command")
+        .split_whitespace()
+        .collect();
+    let req = parse_command(&tokens).expect("command");
+    let cadence = detail["cadence"].as_str().expect("cadence");
+    let r = service
+        .curve(&game_of(item), &req.uci, cadence, None, None, None)
+        .unwrap_or_else(|e| panic!("{id}: {e}"));
+    assert_eq!(r.move_logp.len(), want.len(), "{id}: move term length");
+    assert!(r.loss.is_none(), "{id}: no values, no loss term");
+    for (k, (g, w)) in r.move_logp.iter().zip(want).enumerate() {
+        let w = w.as_f64().expect("number");
+        let d = (f64::from(*g) - w).abs();
+        *worst = worst.max(d);
+        if d > TERM_TOL {
+            eprintln!("{id}: move term {k}: {g} against {w}");
+        }
+    }
 }
 
 #[test]
@@ -383,13 +583,14 @@ fn parity_with_the_reference() {
         return;
     };
     let rows = level_rows();
-    if std::env::var_os("TOBY_FIXTURES").is_some() {
+    if full_set().is_some() {
         // The batch whose syntax error prints before the answers: the full set must hold it.
         let found = rows.iter().any(|r| r["id"] == "limits-level-batch-errors");
         eprintln!("limits-level-batch-errors in the full set: {found}");
         assert!(found, "limits-level-batch-errors missing from the full set");
     }
-    let (mut curves, mut worst_curve, mut worst_prob) = (0usize, 0.0f64, 0.0f64);
+    let (mut curves, mut worst_curve, mut worst_prob, mut worst_term) =
+        (0usize, 0.0f64, 0.0f64, 0.0f64);
     for row in &rows {
         let items = row["items"].as_array().expect("items");
         let expected = blocks_by_item(row);
@@ -399,8 +600,9 @@ fn parity_with_the_reference() {
             "{}: one answer per command",
             row["id"]
         );
-        for (item, want) in items.iter().zip(&expected) {
+        for (at, (item, want)) in items.iter().zip(&expected).enumerate() {
             let id = format!("{} {}", row["id"], item["command"]);
+            values_none_term(service, row, at, item, &id, &mut worst_term);
             let tokens: Vec<&str> = item["command"]
                 .as_str()
                 .expect("command")
@@ -445,6 +647,15 @@ fn parity_with_the_reference() {
                         "{id}: dist rating"
                     );
                     assert_eq!(gp.len(), wp.len(), "{id}: dist moves");
+                    // The order of the moves is the reference's, except between two
+                    // probabilities within the tolerance.
+                    for (i, ((gm, _), (wm, wprob))) in gp.iter().zip(&wp).enumerate() {
+                        if gm != wm {
+                            let ref_p = wp.iter().find(|(m, _)| m == gm).map(|x| x.1);
+                            let close = ref_p.is_some_and(|q| (q - wprob).abs() <= PROB_TOL);
+                            assert!(close, "{id}: dist order at {i}: {gm} against {wm}");
+                        }
+                    }
                     for (m, p) in &wp {
                         let q = gp
                             .iter()
@@ -478,7 +689,9 @@ fn parity_with_the_reference() {
             }
         }
     }
-    eprintln!("{curves} curves, max curve difference {worst_curve:.5}, max probability difference {worst_prob:.6}");
+    assert!(curves > 0 || rows.is_empty(), "no curve compared");
+    assert!(worst_term <= TERM_TOL, "move term: {worst_term}");
+    eprintln!("{curves} curves, max curve difference {worst_curve:.5}, max probability difference {worst_prob:.6}, max move term difference {worst_term:.6}");
 }
 
 /// With a real Stockfish, the "searched" values are the reference's. Not a
@@ -534,5 +747,9 @@ fn searched_values_match_the_reference() {
             checked += 1;
         }
     }
+    assert!(
+        checked > 0 || level_rows().is_empty(),
+        "no searched value compared"
+    );
     eprintln!("{checked} searched values checked");
 }
