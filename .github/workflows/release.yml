@@ -1,72 +1,161 @@
 name: Release
 
-# A `v*` tag builds the four executables, tests each one with the model on
-# its own platform, then publishes a release with them, SHA256SUMS, LICENSE
-# and THIRD-PARTY-NOTICES. The model itself stays in the permanent
-# `model-maia3-5m` release (README, "Model file").
+# A `v*` tag builds the executables, tests each one with the converted model
+# and the official Stockfish 19 on its own platform, then creates a DRAFT
+# release with them, SHA256SUMS, LICENSE, THIRD-PARTY-NOTICES and NOTICE.md.
+# Publishing the draft is a human gesture. The model files stay in the
+# permanent private release `model-toby2-b` (docs/CONTRACT.md, "Model files").
+#
+# Dry run (workflow_dispatch, default): builds, tests and uploads the
+# artifacts of the workflow run, creates no release. A manual run with
+# `dry_run` off still needs a `v*` tag ref, because the release is named
+# after it.
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build, test and upload the artifacts only, create no release"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 env:
-  MAIA3_REQUIRE_MODEL: "1"
-  MODEL_RELEASE: model-maia3-5m
+  TOBY_REQUIRE_MODEL: "1"
+  # Private release holding every file of the model directory (see the
+  # `Model` step) and a SHA256SUMS of them.
+  MODEL_RELEASE: model-toby2-b
+  # Official Stockfish 19 for the parity tests. The sha256 of each archive is
+  # pinned in the matrix below, the same ones as NotiChess's engine catalogue.
+  SF_BASE: https://github.com/official-stockfish/Stockfish/releases/download/sf_19
 
 jobs:
   build:
     strategy:
+      # An Intel failure must not hide the others; the rest of the matrix
+      # stays blocking.
+      fail-fast: false
       matrix:
         include:
-          - runner: macos-15
-            target: aarch64-apple-darwin
-            asset: notichess-toby-macos-aarch64
-            macos_min: "11.0"
-          # macos-13 runners are retired; macos-15-intel is the x86_64 image.
-          - runner: macos-15-intel
-            target: x86_64-apple-darwin
-            asset: notichess-toby-macos-x86_64
-            macos_min: "10.13"
-          - runner: windows-latest
-            target: x86_64-pc-windows-msvc
-            asset: notichess-toby-windows-x86_64.exe
-          # musl: one fully static executable for every distribution, without
-          # glibc (README, "Linux").
+          # musl: one fully static CPU-only executable for every
+          # distribution, the universal binary. CUDA cannot be dlopen-ed from
+          # a static musl executable, hence no `cuda` feature here.
           - runner: ubuntu-22.04
             target: x86_64-unknown-linux-musl
+            features: ""
             asset: notichess-toby-linux-x86_64
+            sf_asset: stockfish-linux-x86-64-universal.tar.gz
+            sf_sha256: 9defc0d4e55d49c65a6d042f3e571a39fcea499ade6dbe741b53b8c65e03611f
+            sf_bin: stockfish/stockfish-linux-x86-64-universal
+          # glibc build with the CUDA runtime (cudarc loads libcuda at run
+          # time, no toolkit needed to build). ubuntu-22.04 keeps the glibc
+          # requirement low (2.35).
+          - runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            features: cuda
+            asset: notichess-toby-linux-x86_64-cuda
+            sf_asset: stockfish-linux-x86-64-universal.tar.gz
+            sf_sha256: 9defc0d4e55d49c65a6d042f3e571a39fcea499ade6dbe741b53b8c65e03611f
+            sf_bin: stockfish/stockfish-linux-x86-64-universal
+          # Static CRT comes from .cargo/config.toml; nvcuda.dll is loaded
+          # dynamically, so the executable also starts without an NVIDIA driver.
+          - runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            features: cuda
+            asset: notichess-toby-windows-x86_64.exe
+            sf_asset: stockfish-windows-x86-64-universal.zip
+            sf_sha256: 3c8bf1f9ea66a09350a40df4f632288285ac206d99f33ab5842c408fc30b48a7
+            sf_bin: stockfish/stockfish-windows-x86-64-universal.exe
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            features: metal
+            asset: notichess-toby-macos-aarch64
+            macos_min: "11.0"
+            sf_asset: stockfish-macos-universal.tar.gz
+            sf_sha256: a1f0e3bcc5a6927a11fe6fc8e54a779754645f3c2bae2cf13420fd1957adaa77
+            sf_bin: stockfish/stockfish-macos-universal
+          # macos-13 runners are retired; macos-15-intel is the x86_64 image.
+          # CPU only and not blocking: Intel Macs are not a critical target.
+          # ponytail: reuses the "universal" Stockfish archive of the arm64
+          # job (same pinned sha256); if it holds no x86_64 slice, this job
+          # fails its tests, which does not block the release.
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            features: ""
+            asset: notichess-toby-macos-x86_64
+            macos_min: "10.13"
+            sf_asset: stockfish-macos-universal.tar.gz
+            sf_sha256: a1f0e3bcc5a6927a11fe6fc8e54a779754645f3c2bae2cf13420fd1957adaa77
+            sf_bin: stockfish/stockfish-macos-universal
+            optional: true
     runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.optional == true }}
     env:
       # Same minimum for the C/assembly kernels of tract as for the Rust code.
       MACOSX_DEPLOYMENT_TARGET: ${{ matrix.macos_min }}
+      FEATURES: ${{ matrix.features }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Tag matches the crate version
+        if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
         run: test "$GITHUB_REF_NAME" = "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+      # Every file of the model directory: the three graphs of network B, the
+      # level graph, their `.sha256` and `.meta.json` (docs/CONTRACT.md).
+      # SHA256SUMS lists them all; a missing or altered file fails here.
       - name: Model
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download "$MODEL_RELEASE" --repo "$GITHUB_REPOSITORY" --pattern maia3-5m.onnx
-          if command -v shasum >/dev/null; then
-            shasum -a 256 -c maia3-5m.onnx.sha256
-          else
-            sha256sum -c maia3-5m.onnx.sha256
-          fi
-          model="$PWD/maia3-5m.onnx"
-          if [ "$RUNNER_OS" = Windows ]; then model=$(cygpath -w "$model"); fi
-          echo "MAIA3_ONNX=$model" >> "$GITHUB_ENV"
+          mkdir models
+          gh release download "$MODEL_RELEASE" --repo "$GITHUB_REPOSITORY" --dir models
+          cd models
+          test -f SHA256SUMS
+          for f in toby2_b.body.onnx toby2_b.policy.onnx toby2_b.value.onnx toby2_b.meta.json \
+                   toby2_level.onnx toby2_level.meta.json; do
+            test -f "$f" || { echo "::error::missing model file $f"; exit 1; }
+            grep -q "  $f\$" SHA256SUMS || { echo "::error::$f not in SHA256SUMS"; exit 1; }
+          done
+          if command -v sha256sum >/dev/null; then sha256sum -c SHA256SUMS; else shasum -a 256 -c SHA256SUMS; fi
+          dir="$PWD"
+          if [ "$RUNNER_OS" = Windows ]; then dir=$(cygpath -w "$dir"); fi
+          echo "TOBY_MODELS=$dir" >> "$GITHUB_ENV"
+      - name: Stockfish 19
+        shell: bash
+        env:
+          SF_ASSET: ${{ matrix.sf_asset }}
+          SF_SHA256: ${{ matrix.sf_sha256 }}
+          SF_BIN: ${{ matrix.sf_bin }}
+        run: |
+          test -n "$SF_SHA256" || { echo "::error::no pinned sha256 for $SF_ASSET"; exit 1; }
+          mkdir sf
+          curl -fsSL --retry 3 -o "sf/$SF_ASSET" "$SF_BASE/$SF_ASSET"
+          echo "$SF_SHA256  sf/$SF_ASSET" > sf.sha256
+          if command -v sha256sum >/dev/null; then sha256sum -c sf.sha256; else shasum -a 256 -c sf.sha256; fi
+          case "$SF_ASSET" in
+            *.zip) 7z x -y -osf "sf/$SF_ASSET" >/dev/null ;;
+            *) tar -xzf "sf/$SF_ASSET" -C sf ;;
+          esac
+          bin="$PWD/sf/$SF_BIN"
+          test -f "$bin" || { echo "::error::$SF_BIN not in the archive"; ls -R sf; exit 1; }
+          chmod +x "$bin"
+          if [ "$RUNNER_OS" = Windows ]; then bin=$(cygpath -w "$bin"); fi
+          echo "STOCKFISH=$bin" >> "$GITHUB_ENV"
       # musl-gcc assembles the x86_64 kernels of tract-linalg (cc crate).
-      - if: runner.os == 'Linux'
+      - if: matrix.target == 'x86_64-unknown-linux-musl'
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - run: rustup target add ${{ matrix.target }}
-      - run: cargo build --locked --release --target ${{ matrix.target }}
-      - run: cargo test --locked --release --target ${{ matrix.target }}
+      - name: Build
+        shell: bash
+        run: cargo build --locked --release --target ${{ matrix.target }} ${FEATURES:+--features $FEATURES}
+      - name: Test
+        shell: bash
+        run: cargo test --locked --release --target ${{ matrix.target }} ${FEATURES:+--features $FEATURES}
       - name: Name the executable
         shell: bash
         run: |
@@ -74,8 +163,8 @@ jobs:
           bin=target/${{ matrix.target }}/release/notichess-toby
           if [ "$RUNNER_OS" = Windows ]; then bin="$bin.exe"; fi
           cp "$bin" "dist/${{ matrix.asset }}"
-      - name: The Linux executable is static
-        if: runner.os == 'Linux'
+      - name: The musl executable is static
+        if: matrix.target == 'x86_64-unknown-linux-musl'
         run: |
           file dist/${{ matrix.asset }}
           file dist/${{ matrix.asset }} | grep -Eq 'statically linked|static-pie linked'
@@ -85,30 +174,100 @@ jobs:
           path: dist/${{ matrix.asset }}
           if-no-files-found: error
 
+  # The musl executable on old and varied distributions and on a CPU without
+  # AVX. The binary is the one of the `build` job (artifact), so what is
+  # tried is what gets published. The distributions run the `uci` handshake
+  # and the network test binary (built here with the same target) against the
+  # real model, so a missing symbol or instruction shows up before release.
+  linux-compat:
+    runs-on: ubuntu-22.04
+    env:
+      TARGET: x86_64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Model
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir models
+          gh release download "$MODEL_RELEASE" --repo "$GITHUB_REPOSITORY" --dir models
+          (cd models && sha256sum -c SHA256SUMS)
+          echo "TOBY_MODELS=$PWD/models" >> "$GITHUB_ENV"
+      # musl-gcc assembles the x86_64 kernels of tract-linalg (cc crate);
+      # qemu-user runs the last step.
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools qemu-user
+      - run: rustup target add "$TARGET"
+      - name: Build the executable and the network test
+        run: |
+          cargo build --locked --release --target "$TARGET"
+          cargo test --locked --release --target "$TARGET" --test net --no-run --message-format=json \
+            | python3 -c 'import json,sys
+          for l in sys.stdin:
+              m = json.loads(l)
+              if m.get("reason") == "compiler-artifact" and m.get("executable") and m["target"]["name"] == "net":
+                  print(m["executable"])' > nettest.path
+          test -s nettest.path
+      - name: Static executable
+        run: |
+          bin=target/$TARGET/release/notichess-toby
+          file "$bin"
+          file "$bin" | grep -Eq 'statically linked|static-pie linked'
+          ldd "$bin" 2>&1 | tee ldd.txt || true
+          grep -Eq 'statically linked|not a dynamic executable' ldd.txt
+      # The repository is mounted at the same path: the test binary reads
+      # tests/fixtures from the absolute path it was compiled with.
+      - name: Old and varied distributions
+        run: |
+          fail=0
+          nettest=$(cat nettest.path)
+          for image in debian:10 ubuntu:18.04 centos:7 rockylinux:8 alpine:3 fedora:latest opensuse/leap:15; do
+            ok=1
+            printf 'uci\nisready\nquit\n' \
+              | docker run --rm -i --network none -v "$PWD:$PWD:ro" "$image" "$PWD/target/$TARGET/release/notichess-toby" > out.txt || ok=0
+            grep -qx uciok out.txt && grep -qx readyok out.txt || ok=0
+            docker run --rm --network none -v "$PWD:$PWD:ro" -e TOBY_MODELS -e TOBY_REQUIRE_MODEL "$image" "$nettest" > test.txt 2>&1 || ok=0
+            if [ "$ok" = 1 ]; then echo "$image: ok"; else echo "::error::$image"; cat out.txt test.txt; fail=1; fi
+          done
+          exit $fail
+      # qemu64: SSE3, no AVX, so tract falls back to its generic kernels.
+      - name: x86_64 without AVX
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUNNER: qemu-x86_64 -cpu qemu64
+        run: cargo test --locked --release --target "$TARGET" --test net -- --nocapture
+
+  # Skipped in a dry run: nothing is created.
   release:
-    needs: build
+    needs: [build, linux-compat]
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: A release needs a tag
+        run: |
+          case "$GITHUB_REF" in refs/tags/v*) ;; *) echo "::error::run on a v* tag"; exit 1 ;; esac
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true
       - name: SHA256SUMS
         run: |
-          cp LICENSE THIRD-PARTY-NOTICES dist/
+          cp LICENSE THIRD-PARTY-NOTICES NOTICE.md dist/
           cd dist
           sha256sum notichess-toby-* > SHA256SUMS
           cat SHA256SUMS
-      - name: Release
+      # --draft: the release is never public from here; publishing it is a
+      # human gesture. Intel macOS may be missing (continue-on-error).
+      - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+          gh release create "$GITHUB_REF_NAME" --draft --repo "$GITHUB_REPOSITORY" \
             --title "notichess-toby $GITHUB_REF_NAME" \
-            --notes "Executables of notichess-toby $GITHUB_REF_NAME, built and tested from this tag (AGPL-3.0; source: this repository at the tag; third-party licenses: THIRD-PARTY-NOTICES).
+            --notes "Executables of notichess-toby $GITHUB_REF_NAME, built and tested from this tag (AGPL-3.0; source: this repository at the tag; third-party licenses: THIRD-PARTY-NOTICES, NOTICE.md).
 
-          The model they run, maia3-5m.onnx (Maia3-5M by the CSSLab, University of Toronto, AGPL-3.0), is in the release $MODEL_RELEASE, with its SHA-256." \
+          Toby © Yosha Iglesias, toby.tribychess.org. This is a modified version: a Rust port of Toby 2.
+
+          The converted network these executables run is in the release $MODEL_RELEASE, with its SHA256SUMS. The Linux executable without a suffix is static and CPU only; the -cuda one needs glibc and loads CUDA at run time." \
             dist/*

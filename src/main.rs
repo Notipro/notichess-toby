@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! UCI entry point (lot 6).
+//! notichess-toby: Toby 2 behind UCI. Stdout is the UCI channel; logs go to stderr.
 
-fn main() {}
+fn main() {
+    notichess_toby::uci::run_stdio();
+}
