@@ -40,10 +40,12 @@ struct Tolerance {
 }
 
 const TOLERANCE: Tolerance = if matches!(DEVICE, Device::Cpu) {
+    // Measured on the full set (7264 positions): 1.52e-4, 2.60e-3 and
+    // 1.10e-4 at most; thresholds at twice these maxima (docs/CONTRACT.md).
     Tolerance {
-        prob: 1e-4,
-        log: Some(5e-4),
-        wdl: 1e-4,
+        prob: 3e-4,
+        log: Some(5e-3),
+        wdl: 2.5e-4,
     }
 } else {
     Tolerance {

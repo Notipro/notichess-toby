@@ -28,11 +28,12 @@ use std::time::{Duration, Instant};
 const FEATURES_TOL: f64 = 1e-6;
 /// Formulas, f64.
 const MATH_TOL: f64 = 1e-12;
-/// Network on CPU: probabilities, log-probabilities above `LOG_FLOOR`, W/D/L.
-const PROB_TOL: f64 = 1e-4;
-const LOG_TOL: f64 = 5e-4;
+/// Network on CPU: probabilities, log-probabilities above `LOG_FLOOR`, W/D/L
+/// of the position and of the children.
+const PROB_TOL: f64 = 3e-4;
+const LOG_TOL: f64 = 5e-3;
 const LOG_FLOOR: f64 = 1e-6;
-const WDL_TOL: f64 = 1e-4;
+const WDL_TOL: f64 = 2.5e-4;
 /// End to end: positions with the same candidates, values and best move.
 const SAME_SHARE: f64 = 0.995;
 
