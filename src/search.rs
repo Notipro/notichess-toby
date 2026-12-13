@@ -44,6 +44,10 @@
 //!   reference waits so that torch's global thread count is back). tract's
 //!   pools are per pass: the heads run on B's while the batch runs on its
 //!   own, and waiting measured no faster.
+//! - B's threads when Network Threads is 0 (automatic): the child batches'
+//!   count (`cpu_threads`), where the reference keeps 2. Same numbers; the
+//!   cores are free when B's body or heads run. The third engine's rule
+//!   still counts the reference's 2 (`network_threads`).
 //!
 //! Under a clock (budget of at least `TIMER_MIN_SECONDS`), the timer stops the
 //! search and the fallback answers: near the budget, the answer depends on the
@@ -1000,8 +1004,8 @@ pub fn usable_cores() -> usize {
     thread::available_parallelism().map_or(1, |n| n.get())
 }
 
-/// B's threads on the processor: option Network Threads, else 2 with at
-/// least 4 cores, else 1.
+/// B's threads in the reference (`t2_threads`): option Network Threads, else
+/// 2 with at least 4 cores, else 1. The third engine's rule counts them.
 pub fn network_threads(option: usize) -> usize {
     if option > 0 {
         option
@@ -1010,6 +1014,16 @@ pub fn network_threads(option: usize) -> usize {
     } else {
         1
     }
+}
+
+/// B's threads on the processor: option Network Threads, else the child
+/// batches' count (`child_threads` from the reference's), the cores the
+/// engines leave.
+pub fn cpu_threads(option: usize) -> usize {
+    if option > 0 {
+        return option;
+    }
+    child_threads(network_threads(0), usable_cores(), child_threads_from_env())
 }
 
 /// `t2_child_threads`: the child batches' threads on the processor: `forced`

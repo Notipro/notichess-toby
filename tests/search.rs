@@ -1221,6 +1221,18 @@ fn child_threads_follow_the_reference() {
     }
 }
 
+/// B's threads: an explicit Network Threads as it is; automatic, the child
+/// batches' count from the reference's.
+#[test]
+fn cpu_threads_follow_the_child_batches() {
+    assert_eq!(search::cpu_threads(3), 3);
+    if std::env::var_os(search::CHILD_THREADS_ENV).is_none() {
+        let cores = search::usable_cores();
+        let want = search::child_threads(search::network_threads(0), cores, None);
+        assert_eq!(search::cpu_threads(0), want);
+    }
+}
+
 /// A search with the per-move W/D/L runs its child batches, the prefetch's
 /// and those after the search, on the searcher's child threads, from a pool
 /// made at load.
