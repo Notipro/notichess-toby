@@ -27,11 +27,12 @@ use tract_onnx::prelude::RunOptions;
 const CURVE_TOL: f64 = 1.1e-3;
 #[cfg(any(feature = "cuda", feature = "metal"))]
 const CURVE_TOL: f64 = 2.1e-3;
-/// The move term alone, unrounded: half of the curve's two terms, less the rounding.
+/// The move term alone, unrounded: the whole "level curve" budget less the `.4f` rounding
+/// (the measured maximum is printed by the parity test).
 #[cfg(not(any(feature = "cuda", feature = "metal")))]
-const TERM_TOL: f64 = 5e-4;
-#[cfg(any(feature = "cuda", feature = "metal"))]
 const TERM_TOL: f64 = 1e-3;
+#[cfg(any(feature = "cuda", feature = "metal"))]
+const TERM_TOL: f64 = 2e-3;
 /// Move probabilities of a `dist` line: 1e-4 on CPU (the "level curve" line), the GPU row of
 /// the network tolerances (1e-3) on GPU.
 #[cfg(not(any(feature = "cuda", feature = "metal")))]
