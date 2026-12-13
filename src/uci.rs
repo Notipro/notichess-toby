@@ -523,7 +523,6 @@ struct Loaded {
     notes: Vec<String>,
     models: PathBuf,
     device: Device,
-    threads: usize,
     paths: Vec<String>,
     level: Mutex<Option<Result<Arc<LevelService>, String>>>,
 }
@@ -642,7 +641,6 @@ impl Loaded {
             notes,
             models: PathBuf::from(models),
             device,
-            threads,
             paths,
             level: Mutex::new(None),
         }
@@ -661,14 +659,9 @@ impl Loaded {
                     .clone()
                     .unwrap_or_else(|| "network unavailable".to_string())
             })?;
-            LevelService::load(
-                Arc::clone(searcher.net()),
-                &self.models,
-                self.device,
-                self.threads,
-            )
-            .map(Arc::new)
-            .map_err(|e| hide_paths(&e.to_string(), &self.path_refs()))
+            LevelService::load(Arc::clone(searcher.net()), &self.models, self.device)
+                .map(Arc::new)
+                .map_err(|e| hide_paths(&e.to_string(), &self.path_refs()))
         })
         .clone()
     }
