@@ -480,9 +480,38 @@ fn game_of(item: &Value) -> Game {
 /// The rows of `level.jsonl` in every fixture set (committed subset, then
 /// `$TOBY_FIXTURES`). Self-contained rows (each item carries its FEN): no join
 /// with `cases.jsonl`, unlike `common::fixtures`.
+fn require_fixtures() -> bool {
+    std::env::var("TOBY_REQUIRE_FIXTURES").as_deref() == Ok("1")
+}
+
+/// The full set of references (`$TOBY_FIXTURES`) when it holds a `level.jsonl`.
+fn full_set() -> Option<PathBuf> {
+    let dir = PathBuf::from(std::env::var_os("TOBY_FIXTURES")?);
+    let has = std::fs::read_dir(&dir)
+        .map(|d| d.flatten().any(|e| e.path().join("level.jsonl").exists()))
+        .unwrap_or(false);
+    has.then_some(dir)
+}
+
 fn level_rows() -> Vec<Value> {
     let mut roots = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")];
-    roots.extend(std::env::var_os("TOBY_FIXTURES").map(PathBuf::from));
+    match full_set() {
+        Some(dir) => roots.push(dir),
+        None => {
+            assert!(
+                !require_fixtures(),
+                "TOBY_REQUIRE_FIXTURES=1 but TOBY_FIXTURES holds no full set with a level.jsonl"
+            );
+            eprintln!(
+                "full set absent: checking the committed subset{}",
+                if require_model() {
+                    " with the real model"
+                } else {
+                    ""
+                }
+            );
+        }
+    }
     let mut out = Vec::new();
     for root in roots {
         let mut sets: Vec<PathBuf> = std::fs::read_dir(&root)
@@ -554,7 +583,7 @@ fn parity_with_the_reference() {
         return;
     };
     let rows = level_rows();
-    if std::env::var_os("TOBY_FIXTURES").is_some() {
+    if full_set().is_some() {
         // The batch whose syntax error prints before the answers: the full set must hold it.
         let found = rows.iter().any(|r| r["id"] == "limits-level-batch-errors");
         eprintln!("limits-level-batch-errors in the full set: {found}");
