@@ -6,6 +6,7 @@ a machine without the reference (one `--engine rust=...`).
     python3 scripts/bench.py --build --positions 20 \
         --engine python="python3 /opt/toby/toby_uci.py" --engine rust=$CARGO_TARGET_DIR/release/notichess-toby
     python3 scripts/bench.py --self-test
+    python3 scripts/bench.py --reference --positions 200 --engine rust=<binary> --device cpu|gpu   # parity, see below
 
 Per engine: load time (`isready` to `readyok`, mean of 3 fresh processes), peak memory of the engine process, and per
 position the delay from `go` to the first line of the provisional block, to the end of the answer, and to `bestmove`.
@@ -17,6 +18,13 @@ The `go` is the same for both engines and never cuts the search by the clock: wi
 Deepening on, `go infinite`, the only form that runs it, stopped by us right after the answer is complete (the
 `deepened` line). The engine's own answer lines are the clock then: `answer_s` is the one to compare, `best_s` also
 holds each engine's reaction time to `stop`.
+
+--reference: parity with the reference without a Rust toolchain (the Mac). N cases of the `uci_standard.jsonl` records
+of $TOBY_FIXTURES (sets e2e and limits, seeded) are replayed as golden.py played them (the preamble of
+docs/CONTRACT.md, the case's options, `position`, `go`) on a fresh process each, and the port's lines are compared to the
+recorded ones as tests/uci.rs does (`normalize`, `tolerance`, `same_line`): each number within its field's tolerance (the
+contract's, 1e-3 for probabilities on a GPU), everything else identical; a different order of moves whose reference
+probabilities are within 2 tolerances is a tie.
 """
 
 import argparse
@@ -142,6 +150,12 @@ class Engine:
                 raise BenchError(f"{self.name}: engine exited (code {self.p.poll()})")
             if pred(line):
                 return ts, line
+
+    def collect(self, pred):
+        """Every line up to and including the first one satisfying pred."""
+        got = []
+        self.wait(lambda s: (got.append(s), pred(s))[1])
+        return got
 
     def setup(self, options):
         """Options, then `isready` to `readyok`. -> seconds."""
@@ -283,22 +297,28 @@ def say(msg):
     print(msg, file=sys.stderr, flush=True)
 
 
+def build_binary(a, cmds, notes):
+    """--build: cargo build --release --locked, with the GPU runtime in its own target folder for --device gpu."""
+    if not a.build:
+        return
+    cmd, benv = ["cargo", "build", "--release", "--locked"], os.environ.copy()
+    if a.device == "gpu":   # a binary without the GPU runtime falls back to the CPU: its own target folder
+        cmd += ["--features", "metal" if sys.platform == "darwin" else "cuda"]
+        benv["CARGO_TARGET_DIR"] = str(Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))) + "-gpu"
+        if "rust" in cmds:   # the default binary is the one just built
+            notes.append(f"gpu build in {benv['CARGO_TARGET_DIR']}")
+    say(" ".join(cmd))
+    if subprocess.run(cmd, cwd=ROOT, env=benv).returncode:
+        raise BenchError("cargo build failed")
+
+
 def run(a):
     cmds = parse_engines(a.engine, a.device)
     notes = []
     if a.device == "gpu" and "python" in cmds:
         del cmds["python"]
         notes.append("device gpu: the reference is not measured (its torch is CPU only); the port alone")
-    if a.build:
-        cmd, benv = ["cargo", "build", "--release", "--locked"], os.environ.copy()
-        if a.device == "gpu":   # a binary without the GPU runtime falls back to the CPU: its own target folder
-            cmd += ["--features", "metal" if sys.platform == "darwin" else "cuda"]
-            benv["CARGO_TARGET_DIR"] = str(Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))) + "-gpu"
-            if "rust" in cmds:   # the default binary is the one just built
-                notes.append(f"gpu build in {benv['CARGO_TARGET_DIR']}")
-        say(" ".join(cmd))
-        if subprocess.run(cmd, cwd=ROOT, env=benv).returncode:
-            raise BenchError("cargo build failed")
+    build_binary(a, cmds, notes)
     cases = pick_positions(find_fixtures(a.fixtures), a.positions + a.warmup, a.seed)
     if len(cases) < a.positions + a.warmup:
         notes.append(f"only {len(cases)} positions available for {a.positions} asked (+{a.warmup} warm-up)")
@@ -418,6 +438,268 @@ def table(res):
     return out
 
 
+# ------------------------------------------------------------------------------------------------ parity (--reference)
+PROB_TOL, WDL_TOL, GPU_PROB_TOL = 3e-4, 2.5e-4, 1e-3
+PREAMBLE = (("White Rating", "0"), ("Black Rating", "0"), ("Rating Source", "FIDE"), ("Time Control", "Classical"),
+            ("Display", "Standard"), ("MultiPV", "500"), ("UCI_ShowWDL", "true"), ("Provisional Lines", "true"),
+            ("Deepening", "true"), ("Move Evaluations", "Toby 2"), ("Position Evaluation", "Toby 2"),
+            ("Base Time", "0"), ("Increment", "-1"))
+
+
+def normalize(line):
+    """tests/uci.rs `normalize`: volatile lines and pairs out, the path line without what names the build."""
+    if line == "readyok" or line.startswith("info string Toby: the option Rating no longer"):
+        return None
+    if line.startswith(("info string toby timing", "info string toby alive")):
+        return None
+    if line.startswith("info string toby path "):
+        try:
+            v = json.loads(line[len("info string toby path "):])
+        except ValueError:
+            return None
+        for k in ("network", "sha256", "source_model", "runtime", "device", "dtype", "timings"):
+            v.pop(k, None)
+        return "info string toby path " + json.dumps(v, separators=(",", ":"))
+    if line.startswith("info ") and not line.startswith("info string"):
+        out, it = [], iter(line.split())
+        for t in it:
+            if t in ("time", "nps"):
+                next(it, None)
+            else:
+                out.append(t)
+        return " ".join(out)
+    return " ".join(line.split())
+
+
+def num(tok):
+    try:
+        return float(tok.strip("()%+"))
+    except ValueError:
+        return None
+
+
+def tolerance(t, i, display, prob_tol):
+    """tests/uci.rs `tolerance`: (quantity, what token i of the line may differ by), or None: identical."""
+    PROB, WDL = prob_tol, WDL_TOL
+
+    def count(name):
+        k = t.index(name) if name in t else None
+        v = num(t[k + 1]) if k is not None and k + 1 < len(t) else None
+        return 1.0 if v is None else v
+
+    key = t[i - 1] if i > 0 else ""
+    if key in ("prob", "maia"):
+        return "probability", PROB + 1e-5
+    if key == "es":
+        return "es", PROB + 1e-4
+    if key == "gap":
+        return "gap", 2 * PROB + 1e-4
+    if key == "covered":
+        return "covered", PROB * max(count("evaluated"), 1.0) + 1e-4
+    if key == "others":
+        if i + 1 >= len(t):
+            return None
+        v = num(t[i + 1])
+        return "others", PROB * max(1.0 if v is None else v, 1.0) + 1e-4
+    if key == "N:":
+        return "N", PROB * 1e5 + 1.0
+    if key == "(P:":
+        return "P (percent)", PROB * 100 + 0.01
+    if key in ("(WL:", "(Q:", "(S:"):
+        return "WL/Q/S", 2 * WDL + 1e-5
+    if key == "(D:":
+        return "D", WDL + 1e-3
+    if key == "(V:":
+        return "V", 2 * WDL + 1e-4
+    if key == "cp":
+        c = num(t[i])
+        if c is None:
+            return None
+        slope = 111.714640912 * 1.5620688421 * (1.0 + (c / 111.714640912) ** 2)
+        from_wl = 2 * WDL * slope + 1.0
+        return "cp", (PROB * 100 + 1.0) if display == "chessbase" else max(from_wl, PROB * 100 + 1.0)
+    if any(i >= k and t[i - k] == "wdl" for k in (1, 2, 3)):
+        return "wdl (per mille)", WDL * 1000 + 1.0
+    if t[i].endswith("%"):
+        return "percent", PROB * 100 + 0.1
+    return None
+
+
+def same_line(a, b, display, prob_tol=PROB_TOL, gaps=None):
+    """tests/uci.rs `same_line`; `gaps` (quantity -> largest difference seen) is filled for the numbers that differ."""
+    ta, tb = a.split(" "), b.split(" ")
+    if len(ta) != len(tb):
+        return False
+    ok = True
+    for i in range(len(ta)):
+        if ta[i] == tb[i]:
+            continue
+        tol, p, q = tolerance(ta, i, display, prob_tol), num(ta[i]), num(tb[i])
+        if tol is None or p is None or q is None:
+            ok = False
+            continue
+        if gaps is not None:
+            gaps[tol[0]] = max(gaps.get(tol[0], 0.0), abs(p - q))
+        if abs(p - q) > tol[1]:
+            ok = False
+    return ok
+
+
+def line_prob(line):
+    """The probability (0 to 1) a line gives to its move: `prob X` or `(P: X%)`; None if it gives none."""
+    t = line.split(" ")
+    for i, x in enumerate(t[:-1]):
+        if x == "prob":
+            return num(t[i + 1])
+        if x == "(P:":
+            v = num(t[i + 1])
+            return None if v is None else v / 100
+    return None
+
+
+def compare(got, want, display, prob_tol=PROB_TOL, gaps=None):
+    """-> "same", "tie" (only the order of moves with reference probabilities within 2 tolerances differs) or "diff"."""
+    if len(got) != len(want):
+        return "diff"
+    g = {}
+    if all(same_line(a, b, display, prob_tol, g) for a, b in zip(got, want)):
+        if gaps is not None:
+            for k, v in g.items():
+                gaps[k] = max(gaps.get(k, 0.0), v)
+        return "same"
+    used, match = set(), []
+    for i, a in enumerate(got):
+        cand = [i] + [j for j in range(len(want)) if j != i]
+        j = next((j for j in cand if j not in used and same_line(a, want[j], display, prob_tol)), None)
+        if j is None:
+            return "diff"
+        used.add(j)
+        match.append(j)
+    for i, j in enumerate(match):
+        if i != j:
+            p, q = line_prob(want[i]), line_prob(want[j])
+            if p is None or q is None or abs(p - q) > 2 * prob_tol:
+                return "diff"
+    return "tie"
+
+
+def load_records(fixtures, display):
+    """The records of uci_<display>.jsonl of the sets e2e and limits, each id once, handshakes and go-less scripts out."""
+    out, seen = [], set()
+    for sset in ("e2e", "limits"):
+        f = Path(fixtures) / sset / f"uci_{display}.jsonl"
+        if not f.exists():
+            continue
+        for ln in open(f):
+            r = json.loads(ln)
+            if r["id"] in seen or "handshake" in r["id"] or not any(x.startswith("go") for x in r["sent"]):
+                continue
+            seen.add(r["id"])
+            out.append(r)
+    return sorted(out, key=lambda r: r["id"])
+
+
+def replay(e, sent):
+    """tests/uci.rs `replay`: the record's commands (its `stop` aside), `stop` after the final block of a `go infinite`."""
+    deepening_off = any(x in ("setoption name Deepening value false", "setoption name Move Evaluations value Off")
+                        for x in sent)
+    infinite = any(x.startswith("go") and "infinite" in x for x in sent)
+    for x in sent:
+        if x != "stop":
+            e.send(x)
+    if not infinite:
+        return e.collect(lambda s: s.startswith("bestmove"))
+    got = e.collect(lambda s: s == "info string toby deepened" or s.startswith("bestmove")
+                    or (deepening_off and s.startswith("info string Toby: ")))
+    if not got[-1].startswith("bestmove"):
+        e.send("stop")
+        got += e.collect(lambda s: s.startswith("bestmove"))
+    return got
+
+
+def run_reference(a):
+    cmds = parse_engines(a.engine, a.device)
+    name = "rust" if "rust" in cmds else next(iter(cmds))
+    build_binary(a, cmds, [])
+    recs = load_records(find_fixtures(a.fixtures), a.display)
+    if not recs:
+        raise BenchError("no uci records: set TOBY_FIXTURES or --fixtures")
+    picked = sorted(random.Random(a.seed).sample(recs, min(a.positions, len(recs))), key=lambda r: r["id"])
+    env = os.environ.copy()
+    for v in ("TOBY_DEFAULT_DISPLAY", "TOBY2_DUMP"):
+        env.pop(v, None)
+    prob_tol = GPU_PROB_TOL if a.device == "gpu" else PROB_TOL
+    res = {"meta": {"date": time.strftime("%Y-%m-%dT%H:%M:%S"), "host": platform.platform(), "args": vars(a),
+                    "prob_tol": prob_tol, "engine": cmds[name]},
+           "device": None, "cases": [], "error": None}
+    gaps, t_start = {}, time.time()
+    try:
+        for k, r in enumerate(picked, 1):
+            e = Engine(name, cmds[name], env, None, a.timeout)
+            try:
+                e.send(f"setoption name Network Device value {'GPU' if a.device == 'gpu' else 'CPU'}")
+                if a.threads:
+                    e.send(f"setoption name Network Threads value {a.threads}")
+                e.send("isready")
+                e.wait(lambda s: s == "readyok")
+                for n, v in PREAMBLE:
+                    e.send(f"setoption name {n} value {v}")
+                e.send("position startpos")
+                e.send("go movetime 300")
+                e.wait(lambda s: s.startswith("bestmove"))
+                raw = replay(e, r["sent"])
+            finally:
+                e.close()
+            res["device"] = res["device"] or next((device_of_path(x) for x in raw if x.startswith("info string toby path")), None)
+            got = [x for x in map(normalize, raw) if x is not None]
+            want = [x for x in map(normalize, r["received"]) if x is not None]
+            g = {}
+            status = compare(got, want, a.display, prob_tol, g)
+            for q, v in g.items():
+                gaps[q] = max(gaps.get(q, 0.0), v)
+            bm = lambda ls: next((x for x in ls if x.startswith("bestmove")), None)
+            case = {"id": r["id"], "status": status, "same_best": bm(got) == bm(want)}
+            if status == "diff":
+                case["got"], case["want"] = got, want
+            res["cases"].append(case)
+            say(f"case {k}/{len(picked)} {time.time() - t_start:.0f}s {r['id']}: {status}"
+                + ("" if case["same_best"] else " BESTMOVE DIFFERS"))
+            if k == 1 and a.device == "gpu" and res["device"] in (None, "cpu"):
+                raise BenchError(f"--device gpu ran on {res['device'] or 'an unknown device'}: binary without the "
+                                 "cuda or metal feature, or no GPU runtime")
+    except BenchError as exc:
+        res["error"] = str(exc)
+        say(f"ERROR: {exc}")
+    res["max_gaps"] = gaps
+    return res
+
+
+def reference_table(res):
+    cs = res["cases"]
+    n = len(cs) or 1
+    c = lambda st: sum(x["status"] == st for x in cs)
+    out = [f"Parity with the reference: {len(cs)} cases, device really used: {res['device'] or '?'}, "
+           f"probability tolerance {res['meta']['prob_tol']:g}.", "",
+           "| Measure | Value |", "|---|---|",
+           f"| Identical within the tolerances | {c('same')} ({100 * c('same') / n:.1f}%) |",
+           f"| Only a tie in the order of moves | {c('tie')} |",
+           f"| Identical or tie | {c('same') + c('tie')} ({100 * (c('same') + c('tie')) / n:.1f}%) |",
+           f"| Different | {c('diff')} |",
+           f"| Same best move | {sum(x['same_best'] for x in cs)} ({100 * sum(x['same_best'] for x in cs) / n:.1f}%) |",
+           "", "Largest gaps seen on the numbers that differ (the tolerance is applied per field):", "",
+           "| Quantity | Largest gap |", "|---|---|"]
+    out += [f"| {k} | {v:.3g} |" for k, v in sorted(res["max_gaps"].items())] or ["| (none) | 0 |"]
+    for x in cs:
+        if x["status"] == "diff":
+            first = next((i for i, (a, b) in enumerate(zip(x["got"], x["want"])) if a != b), None)
+            out += ["", f"Case {x['id']} differs ({len(x['got'])} lines obtained, {len(x['want'])} expected)."]
+            if first is not None:
+                out += [f"  expected: {x['want'][first]}", f"  obtained: {x['got'][first]}"]
+    if res["error"]:
+        out.append(f"\nERROR (partial results): {res['error']}")
+    return "\n".join(out)
+
+
 # ------------------------------------------------------------------------------------------------ self test
 def self_test():
     assert percentile([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 90) == 9 and percentile([5], 90) == 5
@@ -427,6 +709,24 @@ def self_test():
     assert is_header("info string Toby 2: rating 1500 (FIDE)") and not is_header("info depth 1 score cp 1")
     assert is_answer("info string Toby: Qb2 31.5%") and not is_answer("info string Toby (provisional): Qb2")
     assert is_answer("info string Toby 2 unavailable (x)") and is_deepened("info string toby deepened")
+    st = "standard"
+    assert compare(["a prob 0.0500 b"], ["a prob 0.0500 b"], st) == "same"
+    g = {}
+    assert compare(["x prob 0.02867"], ["x prob 0.02868"], st, gaps=g) == "same" and 0 < g["probability"] < 1e-4
+    assert compare(["x prob 0.0500"], ["x prob 0.0510"], st) == "diff"
+    assert compare(["x prob 0.0500"], ["x prob 0.0510"], st, GPU_PROB_TOL) == "same"   # 1e-3 on a GPU
+    assert compare(["nodes 150000"], ["nodes 150001"], st) == "diff" and compare(["multipv 3"], ["multipv 4"], st) == "diff"
+    assert compare(["bestmove e2e4"], ["bestmove d2d4"], st) == "diff" and compare(["a"], ["a", "b"], st) == "diff"
+    tie_a = ["info string e5e6 (2 ) N: 25928 (P: 25.93%)", "info string e5d4 (3 ) N: 24527 (P: 24.53%)"]
+    swapped = [tie_a[1], tie_a[0]]
+    assert compare(swapped, tie_a, st) == "diff"   # 1.4 points apart: not a tie
+    close = ["m1 prob 0.2500", "m2 prob 0.2501"]
+    assert compare(close[::-1], close, st) == "tie"
+    assert compare(["m2 prob 0.2501", "m1 prob 0.2500"], ["m1 prob 0.2500", "m3 prob 0.2501"], st) == "diff"
+    assert normalize("info depth 3 time 12 nps 99 nodes 5 pv e2e4") == "info depth 3 nodes 5 pv e2e4"
+    assert normalize("readyok") is None and normalize("info string toby timing x") is None
+    assert normalize('info string toby path {"device":"cpu","k":1}') == 'info string toby path {"k":1}'
+    assert line_prob("a prob 0.5") == 0.5 and abs(line_prob("x (P: 25.00%)") - 0.25) < 1e-12 and line_prob("x") is None
     assert device_of_path('info string toby path {"device":"cuda","dtype":"fp32"}') == "cuda" and device_of_path("info string toby path x") is None
     assert position_line(START_FEN, ["e2e4"]) == "position startpos moves e2e4"
     with tempfile.TemporaryDirectory() as d:
@@ -479,6 +779,8 @@ def parse_args(argv=None):
     ap.add_argument("--fixtures", help="folder holding e2e/cases.jsonl (default $TOBY_FIXTURES, then tests/fixtures)")
     ap.add_argument("--timeout", type=float, default=600, help="seconds, per wait (load, position)")
     ap.add_argument("--out", help="JSON file")
+    ap.add_argument("--reference", action="store_true", help="parity with the recorded uci_<display> answers")
+    ap.add_argument("--display", default="standard", help="--reference: which uci_<display>.jsonl")
     ap.add_argument("--print-json", action="store_true", help="also print the raw JSON on the standard output")
     ap.add_argument("--self-test", action="store_true")
     return ap.parse_args(argv)
@@ -488,6 +790,15 @@ def main():
     a = parse_args()
     if a.self_test:
         return self_test()
+    if a.reference:
+        res = run_reference(a)
+        print(reference_table(res), flush=True)
+        if a.out:
+            Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+            Path(a.out).write_text(json.dumps(res, indent=1))
+        if a.print_json:
+            print("\n```json\n" + json.dumps(res, indent=1) + "\n```")
+        return 2 if res["error"] or any(c["status"] == "diff" for c in res["cases"]) else 0
     res = run(a)
     print(table(res), flush=True)
     raw = json.dumps(res, indent=1)
