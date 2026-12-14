@@ -241,10 +241,14 @@ jobs:
           done
           exit $fail
       # qemu64: SSE3, no AVX, so tract falls back to its generic kernels.
+      # Emulated, a batch of 32 takes about 50 min and the whole net test
+      # outlasts the 6 h of a job: the root passes of two positions only.
       - name: x86_64 without AVX
+        timeout-minutes: 90
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUNNER: qemu-x86_64 -cpu qemu64
-        run: cargo test --locked --release --target "$TARGET" --test net -- --nocapture
+          TOBY_PARITY_QUICK: "1"
+        run: cargo test --locked --release --target "$TARGET" --test net -- --exact parity_with_the_reference --nocapture
 
   # Skipped in a dry run: nothing is created.
   release:

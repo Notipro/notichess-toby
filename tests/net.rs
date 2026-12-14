@@ -60,6 +60,14 @@ const CHILD_BATCH: usize = 32;
 /// Cases of the full sets checked by `parity` beyond the committed ones,
 /// evenly spread; `parity_full` (ignored) checks them all.
 const SAMPLE: usize = 120;
+/// Positions checked with `TOBY_PARITY_QUICK=1`.
+const QUICK_POSITIONS: usize = 2;
+
+/// Emulated without AVX (release.yml), a batch of 32 takes about 50 min:
+/// `TOBY_PARITY_QUICK=1` checks the root passes of a few positions only.
+fn quick() -> bool {
+    std::env::var("TOBY_PARITY_QUICK").as_deref() == Ok("1")
+}
 
 fn require_model() -> bool {
     std::env::var("TOBY_REQUIRE_MODEL").as_deref() == Ok("1")
@@ -333,6 +341,9 @@ fn check_position(net: &Net, pos: &Position, gaps: &mut Gaps) {
             &id,
         );
     }
+    if quick() {
+        return;
+    }
     let children = pos.net["child_wdl"].as_array().cloned().unwrap_or_default();
     let fmt = pos.encoding["input_format"].as_u64().expect("input_format") as u32;
     let extra = f32s(&pos.encoding["extra_child"]);
@@ -372,12 +383,15 @@ fn parity(sample: Option<usize>) {
     let committed = committed_count().min(all.len());
     let rest = all.len() - committed;
     let stride = sample.map_or(1, |s| rest.div_ceil(s.max(1)).max(1));
-    let chosen: Vec<&Position> = all
+    let mut chosen: Vec<&Position> = all
         .iter()
         .enumerate()
         .filter(|(k, _)| *k < committed || (k - committed).is_multiple_of(stride))
         .map(|(_, p)| p)
         .collect();
+    if quick() {
+        chosen.truncate(QUICK_POSITIONS);
+    }
     let started = Instant::now();
     let mut gaps = Gaps::default();
     for (k, pos) in chosen.iter().enumerate() {
