@@ -174,18 +174,29 @@ with the port. The tolerances are in `docs/CONTRACT.md`.
 Server with 20 shared cores, container of 8 cores, no AVX-512. 200 positions,
 medians; the Python engine and the port alternate position by position.
 
-| Measure | Python (torch, CPU) | Port, CPU | Port, CUDA (RTX 3090) |
-|---|---|---|---|
-| First line, no Deepening | 0.134 s | 0.097 s | 0.009 s |
-| Answer, no Deepening | 0.829 s | 0.974 s | 0.344 s |
-| Answer, with Deepening | 2.861 s | 3.526 s | not measured |
-| Peak memory | 2,222 MB | 1,439 MB | 1,537 MB |
-| Loading | 6.8 s | 6.2 s | 18.9 s (CUDA kernel compilation) |
+| Measure | Python, CPU | Port, CPU | Python, CUDA (RTX 3090) | Port, CUDA (RTX 3090) |
+|---|---|---|---|---|
+| First line, no Deepening | 0.134 s | 0.097 s | 0.014 s | 0.009 s |
+| Answer, no Deepening | 0.829 s | 0.974 s | 0.389 s | 0.362 s |
+| First line, with Deepening | 0.130 s | 0.091 s | 0.015 s | 0.009 s |
+| Answer, with Deepening | 2.861 s | 3.526 s | 1.979 s | 1.876 s |
+| Peak memory of the process | 2,222 MB | 1,439 MB | 2,228 MB | 1,535 MB |
+| Loading | 6.8 s | 6.2 s | 6.1 s, then 4.9 s | 50 s, then 4.2 s |
 
-The same move is played in 200 positions out of 200.
+Each pair of columns comes from runs where its two engines alternate. In every
+run the same move is played in 200 positions out of 200.
 
 On the processor the port is a little slower to answer than torch: tract's
-matrix products are slower than MKL's.
+matrix products are slower than MKL's. On CUDA both rely on NVIDIA's
+libraries for the network, and the port answers 5 to 7 % sooner.
+
+Loading on CUDA: the first launch compiles tract's kernels with NVRTC and
+caches them (`~/.cache/tract`); the next launches read the cache. torch ships
+its kernels compiled. Peak memory is the process's memory, not the GPU's.
+
+One search of the CUDA run with Deepening took 57 s for the port (the Python
+took 6 s on the position just before); replayed 12 times, the same position
+takes 1.7 to 2.0 s. A passing load of the shared server is the likely cause.
 
 ### macOS Apple Silicon (CPU, Metal)
 
