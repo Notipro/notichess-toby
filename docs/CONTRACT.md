@@ -3,13 +3,13 @@
 The port must give the same results as the Python engine of Toby 2 at commit
 `56ccef2b36face1c4db493be337b8ed36c546fef` of https://github.com/Yosha87/Toby
 ("the reference"), product Standard. This file fixes what the parts of the
-port exchange, so they can be written in parallel. A change here is agreed
-first, then made everywhere in the same commit.
+port exchange and how each one is compared with the reference. A change here
+is agreed first, then made everywhere in the same commit.
 
 ## Reference environment
 
-Built by `pnpm toby:distant --image` (NotiChess repository) on the team
-server. Inside the container:
+A container built on the NotiChess team's server (`pnpm toby:distant --image`
+in the NotiChess repository). Inside it:
 
 | Variable | Value |
 |---|---|
@@ -20,26 +20,27 @@ server. Inside the container:
 | `TOBY_FIXTURES` | reference fixtures (`/fixtures`) |
 | `OUT` | output directory of a run (`/out`) |
 
-Python: torch 2.4.1, numpy 1.26.4, chess 1.11.2. The reference always runs on
-the CPU in fp32. Nothing in the port ever loads a pickle (`.pt`).
+Python: torch 2.4.1, numpy 1.26.4, chess 1.11.2. The fixtures are computed on
+the CPU in fp32 (the speed bench also runs the reference on CUDA). Nothing in
+the port ever loads a pickle (`.pt`).
 
-## Ownership
+## Layout
 
-| File | Lot |
+| File | Part |
 |---|---|
-| `scripts/export_onnx.py`, `scripts/golden.py`, `scripts/positions.py` | 1b |
-| `src/board.rs`, `src/encoding.rs`, `src/vocab.rs`, `src/rating.rs` | 2 |
-| `src/net.rs` | 3 |
-| `src/stockfish.rs` | 4 |
-| `src/math.rs`, `src/search.rs`, `src/dump.rs` | 5 |
-| `src/uci.rs`, `src/display.rs`, `src/main.rs`, `tests/uci.rs` | 6 |
-| `src/level.rs` | 7 |
-| `README.md`, `scripts/bench.py`, `scripts/compare.py`, release | 8 |
+| `scripts/positions.py`, `scripts/golden.py` | case sets and reference fixtures, computed with the reference |
+| `scripts/export_onnx.py` | conversion of network B and the level model into ONNX graphs |
+| `src/board.rs`, `src/encoding.rs`, `src/vocab.rs`, `src/rating.rs` | board in python-chess order, input planes, move vocabulary, rating conversions |
+| `src/net.rs` | the graphs on the processor, CUDA or Metal |
+| `src/stockfish.rs` | the Stockfish 19 driver |
+| `src/math.rs`, `src/search.rs`, `src/dump.rs` | formulas, search, `TOBY2_DUMP` |
+| `src/uci.rs`, `src/display.rs`, `src/main.rs` | UCI front end and the four displays |
+| `src/level.rs` | `toby level` |
+| `scripts/bench.py` | speed bench, and parity of a built executable (`--reference`) |
 
-A lot adds its own tests under `tests/` (one file per module, named after it)
-and its own dependencies to `Cargo.toml` (exact versions, published at least
-seven days earlier, `cargo update -w` to keep the other locked versions).
-`src/lib.rs` and this file belong to the orchestrator.
+Each module has its tests in `tests/`, in a file of the same name.
+Dependencies have exact versions, published at least seven days before they
+are added; `cargo update -w` keeps the other locked versions.
 
 ## Model files (`scripts/export_onnx.py` to `src/net.rs`)
 
@@ -97,7 +98,7 @@ TorchScript exporter (`dynamo=False`). Names of inputs and outputs are fixed:
   log-softmax over L) and `LevelGen.loss_logits` (log-probabilities of the
   loss bins). The graph is checked like the others (several L, K 1 and 73).
 
-### `src/net.rs` API (lot 3 writes it, lots 5 and 7 use it)
+### `src/net.rs` API (used by `src/search.rs` and `src/level.rs`)
 
 ```rust
 pub enum Device { Cpu, Metal, Cuda }
@@ -295,9 +296,9 @@ thread count.
 
 ## Tests
 
-- `cargo test --release --locked`, on the server through
-  `pnpm toby:distant --test [--gpu] --depot <worktree> [-- <cargo args>]`
-  (run from the NotiChess repository). Nothing is compiled on the Mac.
+- `cargo test --release --locked`. The NotiChess team runs it on its server
+  with the full fixtures, on the processor and on CUDA
+  (`pnpm toby:distant --test [--gpu]` in the NotiChess repository).
 - A test that needs the models or the full fixtures reads `TOBY_MODELS`,
   `TOBY_FIXTURES`, `STOCKFISH`; without them it is skipped with a message,
   unless `TOBY_REQUIRE_MODEL=1` (then it fails). The full fixtures are

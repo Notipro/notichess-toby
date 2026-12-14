@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Position, game history, legal moves in python-chess order, SAN (lot 2).
+//! Position, game history, legal moves in python-chess order, SAN.
 //!
 //! The reference engine sees the game through python-chess 1.11.2: the order
 //! of its legal moves breaks ties between equal candidates, its SAN is shown

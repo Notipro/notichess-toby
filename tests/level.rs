@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! `toby level` (lot 7): the pure part without the network (command, loss
+//! `toby level`: the pure part without the network (command, loss
 //! classes, context, number formats), then parity with the reference's
 //! `level.jsonl` (curves, `dist` lines, end lines, errors).
 //!

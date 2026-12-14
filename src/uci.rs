@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! UCI front end: options and aliases, commands, provisional block, batch (lot 6).
+//! UCI front end: options and aliases, commands, provisional block, batch.
 //!
 //! Port of `toby_uci.main`, `set_option`, `uci_options`, `_search` (the Toby 2
 //! path), `_search_t2`, `_search_t2_answer`, `t2_provisional`,

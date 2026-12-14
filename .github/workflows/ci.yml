@@ -15,10 +15,6 @@ on:
 permissions:
   contents: read
 
-env:
-  # Permanent release that holds the converted network (docs/CONTRACT.md).
-  MODEL_RELEASE: model-toby2-b
-
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -45,8 +41,9 @@ jobs:
     continue-on-error: ${{ matrix.runner == 'macos-15-intel' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The committed fixtures (tests/fixtures) always run; the model tests
-      # run once the model release exists (lot 8 makes them mandatory).
+      # The committed fixtures (tests/fixtures) run here. Without TOBY_MODELS
+      # the model tests skip; the release workflow downloads the model and
+      # requires them.
       - run: cargo test --locked --release
       # The Metal runtime of the network (src/net.rs) only builds on macOS;
       # it runs on a Mac with the model, not here.

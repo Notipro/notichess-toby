@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The 4352-move vocabulary and castle_fix (lot 2).
+//! The 4352-move vocabulary and castle_fix.
 //!
 //! The vocabulary is Maia-3's, in the mover's frame (Black's moves mirrored
 //! rank-wise): `from * 64 + to` for the 4096 plain moves (a1 = 0), then the

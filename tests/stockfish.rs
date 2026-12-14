@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Tests of the Stockfish driver (lot 4): replay of the reference transcripts,
+//! Tests of the Stockfish driver: replay of the reference transcripts,
 //! hand-written transcripts for each reading rule, the real Stockfish.
 
 use std::collections::BTreeMap;

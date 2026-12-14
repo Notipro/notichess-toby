@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! lc0 history, transforms, the 112 input planes and the 36 context inputs (lot 2).
+//! lc0 history, transforms, the 112 input planes and the 36 context inputs.
 //!
 //! Port of `leela_torch.lc0_history`, `choose_transform`, `lc0_planes`,
 //! `planes_tensor` (lc0's encoder as the reference rewrote it) and of the

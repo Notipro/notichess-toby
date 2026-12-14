@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! ChessGoals rating conversions and side_ratings (lot 2).
+//! ChessGoals rating conversions and side_ratings.
 //!
 //! Port of `toby_rating_convert.py` (conversion v2, the engine's default) and
 //! of `toby_uci.strength_E`, `side_ratings`, `venue`. Data: ChessGoals,

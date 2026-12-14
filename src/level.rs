@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! toby level: per-move likelihood curve over ratings (lot 7).
+//! toby level: per-move likelihood curve over ratings.
 //!
 //! Port of `toby2net/levelgen.py` (`GenService.move`, `Base.run`, `student`,
 //! `ctx_vec`, `loss_bin`) and of `toby_uci.level_move` / `parse_level`.
@@ -13,7 +13,7 @@
 //! 25), plus, when the Stockfish values of the best and played moves are
 //! known, the log-probability of the played move's loss class.
 //!
-//! # API for the facade (lot 6)
+//! # API for the facade
 //!
 //! ```text
 //! // A missing or broken level head does not stop the engine: the commands

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Output formats of a block of moves: Standard, ChessBase, Nibbler, Full (lot 6).
+//! Output formats of a block of moves: Standard, ChessBase, Nibbler, Full.
 //!
 //! Port of `toby_uci.emit`. The reference keeps its display state in globals
 //! (`EV_LAST`, `T2_SHOWN`, `LISTED`); [`Shown`] holds the same state for one

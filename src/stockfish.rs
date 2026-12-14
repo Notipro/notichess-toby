@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Stockfish 19 driver: exact command sequence, pass 1 and pass 2 parsing, cache (lot 4).
+//! Stockfish 19 driver: exact command sequence, pass 1 and pass 2 parsing, cache.
 //!
 //! Mirrors `StockfishCalc` of the reference (`toby_uci.py`) as driven through
 //! python-chess 1.11.2 (`chess/engine.py`, `UciProtocol`). The network learned

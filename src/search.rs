@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Toby 2 search: candidates, features, heads, children, Deepening, time budget, fallbacks (lot 5).
+//! Toby 2 search: candidates, features, heads, children, Deepening, time budget, fallbacks.
 //!
 //! Port of `toby2.Toby2Search.run` (candidate source "Network", candidate
 //! pass "masked"), of the Toby 2 part of `toby_uci._search_t2_answer` (blunder

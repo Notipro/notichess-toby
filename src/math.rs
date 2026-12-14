@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Expected score, PCHIP, blunder penalty, Y60 correction, display formulas (lot 5).
+//! Expected score, PCHIP, blunder penalty, Y60 correction, display formulas.
 //!
 //! Ports of `toby2.expected_score`, `_pchip_slopes`, `pchip_flat`,
 //! `penalty_beta`, `blunder_penalty` and of `toby_uci.y60_share`,

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! TOBY2_DUMP writer, same JSON lines as the Python engine (lot 5).
+//! TOBY2_DUMP writer, same JSON lines as the Python engine.
 //!
 //! With `TOBY2_DUMP` set to a file (read once, by `Searcher::new`), each
 //! search appends the line
