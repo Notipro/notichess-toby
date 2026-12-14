@@ -1,0 +1,4918 @@
+{
+ "meta": {
+  "date": "2026-12-13T15:19:34",
+  "host": "Linux-7.0.0-44-generic-x86_64-with-glibc2.35",
+  "cpus": 20,
+  "args": {
+   "engine": null,
+   "build": true,
+   "positions": 200,
+   "warmup": 2,
+   "seed": 20261213,
+   "device": "cpu",
+   "threads": 0,
+   "deepening": "off",
+   "fixtures": null,
+   "timeout": 600,
+   "out": null,
+   "print_json": true,
+   "self_test": false
+  },
+  "options": {
+   "Display": "Standard",
+   "MultiPV": "500",
+   "UCI_ShowWDL": "true",
+   "Provisional Lines": "true",
+   "Move Evaluations": "Toby 2",
+   "Position Evaluation": "Toby 2",
+   "Base Time": "0",
+   "Increment": "-1",
+   "Deepening": "false",
+   "Network Device": "CPU",
+   "Network Threads": "0"
+  },
+  "notes": [],
+  "go": "movetime 600000"
+ },
+ "engines": {
+  "python": {
+   "cmd": [
+    "python3",
+    "/opt/toby/toby_uci.py"
+   ],
+   "load_s": [
+    7.8681811959831975,
+    6.307732991990633,
+    6.123783425951842
+   ],
+   "load_mean_s": 6.766565871308558,
+   "first_go_s": 1.5784338969970122,
+   "device": "cpu",
+   "peak_kb": 2275716,
+   "peak_source": "VmHWM"
+  },
+  "rust": {
+   "cmd": [
+    "/cargo-target/release/notichess-toby"
+   ],
+   "load_s": [
+    5.89659376401687,
+    6.1107201489503495,
+    6.583699810958933
+   ],
+   "load_mean_s": 6.197004574642051,
+   "first_go_s": 1.811034842976369,
+   "device": "cpu",
+   "peak_kb": 1473784,
+   "peak_source": "VmHWM"
+  }
+ },
+ "positions": [
+  {
+   "id": "e2e-1146",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.13767199497669935,
+     "answer_s": 0.7833793009631336,
+     "best_s": 0.7834100869949907,
+     "move": "f4e5",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.09635864297160879,
+     "answer_s": 0.9548259159782901,
+     "best_s": 0.9549146989593282,
+     "move": "f4e5",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1349",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.1049416740424931,
+     "answer_s": 1.87328148400411,
+     "best_s": 1.8756247940473258,
+     "move": "c5c4",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.14633479196345434,
+     "answer_s": 1.326504317985382,
+     "best_s": 1.3265427839942276,
+     "move": "c5c4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0566",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.13839237904176116,
+     "answer_s": 0.8622629879973829,
+     "best_s": 0.8622729150229134,
+     "move": "e2e3",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.10035127797164023,
+     "answer_s": 1.0860827279975638,
+     "best_s": 1.0861910379608162,
+     "move": "e2e3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1786",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.09760194300906733,
+     "answer_s": 0.9841554070007987,
+     "best_s": 0.9841565800015815,
+     "move": "g1f3",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.14024152304045856,
+     "answer_s": 0.8283479940146208,
+     "best_s": 0.8283772470313124,
+     "move": "g1f3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1113",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.1408581890282221,
+     "answer_s": 0.6274608559906483,
+     "best_s": 0.6274909370113164,
+     "move": "b5b6",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.09880906500620767,
+     "answer_s": 0.7663597540231422,
+     "best_s": 0.7663608849979937,
+     "move": "b5b6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1150",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.09373828896787018,
+     "answer_s": 0.6248515620245598,
+     "best_s": 0.6248526679701172,
+     "move": "f3e3",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.13504652603296563,
+     "answer_s": 0.725275501026772,
+     "best_s": 0.7253057570196688,
+     "move": "f3e3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0557",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.13539703999413177,
+     "answer_s": 0.9811740349978209,
+     "best_s": 0.9812082179705612,
+     "move": "f1d3",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.1015384960337542,
+     "answer_s": 1.209476521005854,
+     "best_s": 1.2094813890289515,
+     "move": "f1d3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1834",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.09100593300536275,
+     "answer_s": 0.9606387640233152,
+     "best_s": 0.9606455719913356,
+     "move": "e5f7",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.13895727397175506,
+     "answer_s": 0.7233285999973305,
+     "best_s": 0.723355979018379,
+     "move": "e5f7",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0798",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.13180495100095868,
+     "answer_s": 0.7054615389788523,
+     "best_s": 0.7054683190071955,
+     "move": "c1c6",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.08660553500521928,
+     "answer_s": 0.5306624490185641,
+     "best_s": 0.5306670530117117,
+     "move": "c1c6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0693",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.08426704100565985,
+     "answer_s": 0.9060246549779549,
+     "best_s": 0.9061090599861927,
+     "move": "e8g8",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.129297052975744,
+     "answer_s": 0.7111702059628442,
+     "best_s": 0.7111776240053587,
+     "move": "e8g8",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1807",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.14468613197095692,
+     "answer_s": 0.7547532399767078,
+     "best_s": 0.754808571015019,
+     "move": "d2g2",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.09893502900376916,
+     "answer_s": 0.6423060970264487,
+     "best_s": 0.6424141449970193,
+     "move": "d2g2",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0640",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.09843029000330716,
+     "answer_s": 1.2638886999920942,
+     "best_s": 1.2639721320010722,
+     "move": "c1d1",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.1312355290283449,
+     "answer_s": 0.9341411960194819,
+     "best_s": 0.9341955790296197,
+     "move": "c1d1",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0764",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.12463050399674103,
+     "answer_s": 0.9498304870212451,
+     "best_s": 0.9498586810077541,
+     "move": "g8f6",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.08555597998201847,
+     "answer_s": 1.2589360399870202,
+     "best_s": 1.2590543080004863,
+     "move": "g8f6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0474",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.08701839699642733,
+     "answer_s": 0.48471849504858255,
+     "best_s": 0.4848168500466272,
+     "move": "c2b1",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.12928836001083255,
+     "answer_s": 0.6348217769991606,
+     "best_s": 0.6348289420129731,
+     "move": "c2b1",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0604",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.13489903300069273,
+     "answer_s": 0.6409803029964678,
+     "best_s": 0.6410157110076398,
+     "move": "d6e5",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.08942966599715874,
+     "answer_s": 0.5544188939966261,
+     "best_s": 0.5544800569768995,
+     "move": "d6e5",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1141",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.08719137200387195,
+     "answer_s": 0.6969148759962991,
+     "best_s": 0.6970417919801548,
+     "move": "c1f4",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.12822563498048112,
+     "answer_s": 0.6798157379962504,
+     "best_s": 0.6798405040171929,
+     "move": "c1f4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0077",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.13242777402047068,
+     "answer_s": 0.6695943680242635,
+     "best_s": 0.6696044090203941,
+     "move": "g3g2",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.09274547302629799,
+     "answer_s": 0.8003439510357566,
+     "best_s": 0.8004371430142783,
+     "move": "g3g2",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1374",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.08794720895821229,
+     "answer_s": 1.576424173952546,
+     "best_s": 1.576505875971634,
+     "move": "h1e1",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.12698841094970703,
+     "answer_s": 1.1307586829643697,
+     "best_s": 1.1308503369800746,
+     "move": "h1e1",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1219",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.12855651800055057,
+     "answer_s": 0.7422039009979926,
+     "best_s": 0.7422633520327508,
+     "move": "g4f3",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.09926338598597795,
+     "answer_s": 0.6786103920312598,
+     "best_s": 0.6786185689852573,
+     "move": "g4f3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1314",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.0861797210527584,
+     "answer_s": 1.0467685860348865,
+     "best_s": 1.0468821900431067,
+     "move": "d4e6",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.13038511096965522,
+     "answer_s": 0.8295736240106635,
+     "best_s": 0.8295851839939132,
+     "move": "d4e6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1568",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.13097426400054246,
+     "answer_s": 1.1874108049669303,
+     "best_s": 1.1874407129944302,
+     "move": "c1g5",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.08985132403904572,
+     "answer_s": 1.7655349610140547,
+     "best_s": 1.7672645840211771,
+     "move": "c1g5",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1161",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.0909442970296368,
+     "answer_s": 0.8996712990337983,
+     "best_s": 0.8998078370350413,
+     "move": "g7g6",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.13139554497320205,
+     "answer_s": 0.776151538011618,
+     "best_s": 0.7761582619859837,
+     "move": "g7g6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0852",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.13047360500786453,
+     "answer_s": 0.5941958500188775,
+     "best_s": 0.5942063450347632,
+     "move": "e7d6",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.10295105795376003,
+     "answer_s": 0.5723643669625744,
+     "best_s": 0.5724470759741962,
+     "move": "e7d6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1805",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.09942693001357839,
+     "answer_s": 0.8286930010071956,
+     "best_s": 0.8286981779965572,
+     "move": "a1b1",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.12910301599185914,
+     "answer_s": 0.7367507679737173,
+     "best_s": 0.7367885030107573,
+     "move": "a1b1",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0581",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.12430775200482458,
+     "answer_s": 0.632280848978553,
+     "best_s": 0.6322860039654188,
+     "move": "h2h3",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.08679419499821961,
+     "answer_s": 0.5722644809866324,
+     "best_s": 0.572265887982212,
+     "move": "h2h3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1238",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.09496429999126121,
+     "answer_s": 2.414046337013133,
+     "best_s": 2.4141681320033967,
+     "move": "f5e4",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.13184570899466053,
+     "answer_s": 1.5551783169503324,
+     "best_s": 1.5552327749901451,
+     "move": "f5e4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0896",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.13199243595590815,
+     "answer_s": 0.8171027939533815,
+     "best_s": 0.8171521559706889,
+     "move": "b1c3",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.09176171501167119,
+     "answer_s": 1.0811263830401003,
+     "best_s": 1.0811314600287005,
+     "move": "b1c3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0057",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.08977452403632924,
+     "answer_s": 0.8255350230028853,
+     "best_s": 0.8256808240548708,
+     "move": "e7e6",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.1293089339742437,
+     "answer_s": 0.7438049179618247,
+     "best_s": 0.7438115229597315,
+     "move": "e7e6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0461",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.12887452001450583,
+     "answer_s": 0.39934031903976575,
+     "best_s": 0.39935348299331963,
+     "move": "g1h2",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.08996320801088586,
+     "answer_s": 0.3498900610138662,
+     "best_s": 0.3499509730027057,
+     "move": "g1h2",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0358",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.09079104999545962,
+     "answer_s": 0.5457364559988491,
+     "best_s": 0.5457524189841934,
+     "move": "a6b5",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.12741182901663706,
+     "answer_s": 0.6536555869970471,
+     "best_s": 0.6536655449890532,
+     "move": "a6b5",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0624",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.1290188140119426,
+     "answer_s": 0.6632324829697609,
+     "best_s": 0.6633011979865842,
+     "move": "d7d6",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.08989422995364293,
+     "answer_s": 0.550940686953254,
+     "best_s": 0.5510563269490376,
+     "move": "d7d6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0193",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.0863762500230223,
+     "answer_s": 0.6817786950268783,
+     "best_s": 0.6818197229877114,
+     "move": "c3b3",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.1254090639995411,
+     "answer_s": 0.5627322249929421,
+     "best_s": 0.5627562199952081,
+     "move": "c3b3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0864",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.12751156103331596,
+     "answer_s": 0.5459469750057906,
+     "best_s": 0.545953814056702,
+     "move": "f7g6",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.08752748800907284,
+     "answer_s": 0.4794483130099252,
+     "best_s": 0.47954801202286035,
+     "move": "f7g6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1804",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.08900307503063232,
+     "answer_s": 1.235060142003931,
+     "best_s": 1.2351500950171612,
+     "move": "f7f6",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.12769540498265997,
+     "answer_s": 0.9303160769632086,
+     "best_s": 0.930323401989881,
+     "move": "f7f6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0036",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.12802581302821636,
+     "answer_s": 0.6083036010386422,
+     "best_s": 0.6083351059933193,
+     "move": "c3c4",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.08741644700057805,
+     "answer_s": 0.7312485399888828,
+     "best_s": 0.731252665980719,
+     "move": "c3c4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1277",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.08778261695988476,
+     "answer_s": 1.2666231349576265,
+     "best_s": 1.2667081539984792,
+     "move": "f3e5",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.12847263796720654,
+     "answer_s": 0.9581018160097301,
+     "best_s": 0.958140934992116,
+     "move": "f3e5",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1937",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.1261298600002192,
+     "answer_s": 0.6515203479793854,
+     "best_s": 0.6515268880175427,
+     "move": "e5e4",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.08638586604502052,
+     "answer_s": 0.5463217060314491,
+     "best_s": 0.5463284540455788,
+     "move": "e5e4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0230",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.08977093000430614,
+     "answer_s": 0.5741569909732789,
+     "best_s": 0.5742281759739853,
+     "move": "h4h3",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.12868685001740232,
+     "answer_s": 0.5737568109761924,
+     "best_s": 0.5738056150148623,
+     "move": "h4h3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0158",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.12814338301541284,
+     "answer_s": 0.692856825015042,
+     "best_s": 0.6928634100477211,
+     "move": "e8g8",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.08639496500836685,
+     "answer_s": 0.5741968800430186,
+     "best_s": 0.5742846660432406,
+     "move": "e8g8",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0836",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.0943232550052926,
+     "answer_s": 0.6279396030004136,
+     "best_s": 0.6279491409659386,
+     "move": "b5c6",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.12846835097298026,
+     "answer_s": 0.693129018007312,
+     "best_s": 0.6931359319714829,
+     "move": "b5c6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1714",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.1342353480285965,
+     "answer_s": 0.6268530560191721,
+     "best_s": 0.6269186469726264,
+     "move": "f7e6",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.08791052497690544,
+     "answer_s": 0.5515119489864446,
+     "best_s": 0.5515161879593506,
+     "move": "f7e6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0612",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.09731829300289974,
+     "answer_s": 0.6846573540242389,
+     "best_s": 0.6847262530354783,
+     "move": "a8b8",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.12598461902234703,
+     "answer_s": 0.7710205600014888,
+     "best_s": 0.7710385500104167,
+     "move": "a8b8",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1481",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.12606964900624007,
+     "answer_s": 0.6741145679843612,
+     "best_s": 0.6741210640175268,
+     "move": "e1g1",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.08763008599635214,
+     "answer_s": 0.6331259669968858,
+     "best_s": 0.6332343129906803,
+     "move": "e1g1",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0195",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.09072925301734358,
+     "answer_s": 0.7843020699801855,
+     "best_s": 0.7843872340163216,
+     "move": "e6d5",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.13025044999085367,
+     "answer_s": 0.6898249430232681,
+     "best_s": 0.6898606629692949,
+     "move": "e6d5",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0739",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.12703425501240417,
+     "answer_s": 0.696479108009953,
+     "best_s": 0.6964858520077541,
+     "move": "c7c5",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.08516884199343622,
+     "answer_s": 0.6425486590014771,
+     "best_s": 0.6425867659854703,
+     "move": "c7c5",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1163",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.08663964900188148,
+     "answer_s": 1.1205273119849153,
+     "best_s": 1.1206427059951238,
+     "move": "g1f3",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.14561066398164257,
+     "answer_s": 0.871886528970208,
+     "best_s": 0.8718974359799176,
+     "move": "g1f3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1418",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.13188662996981293,
+     "answer_s": 0.8121178669971414,
+     "best_s": 0.8121536109829322,
+     "move": "f8e7",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.08986854803515598,
+     "answer_s": 1.0314440969959833,
+     "best_s": 1.0314489310258068,
+     "move": "f8e7",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1965",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.09200688300188631,
+     "answer_s": 1.3968539769994095,
+     "best_s": 1.3968614289769903,
+     "move": "c2e4",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.13664380402769893,
+     "answer_s": 1.1265233019948937,
+     "best_s": 1.1265567520167679,
+     "move": "c2e4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0835",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.20063719898462296,
+     "answer_s": 1.1628441569628194,
+     "best_s": 1.1628512269817293,
+     "move": "d1f3",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.10856683598831296,
+     "answer_s": 1.2029749719658867,
+     "best_s": 1.2030658959993161,
+     "move": "d1f3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1319",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.11149092298001051,
+     "answer_s": 0.4610956379910931,
+     "best_s": 0.4611047219950706,
+     "move": "f7g7",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.1407150580198504,
+     "answer_s": 0.5394673810224049,
+     "best_s": 0.5395193219883367,
+     "move": "f7g7",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0800",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.15813060803338885,
+     "answer_s": 0.9960836640093476,
+     "best_s": 0.9960995609872043,
+     "move": "a8h8",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.12206183199305087,
+     "answer_s": 1.7431163070141338,
+     "best_s": 1.7432061349973083,
+     "move": "a8h8",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1188",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.10393325303448364,
+     "answer_s": 0.9756265840260312,
+     "best_s": 0.9756319780135527,
+     "move": "f4g3",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.20925645396346226,
+     "answer_s": 1.0853689469513483,
+     "best_s": 1.0853756279684603,
+     "move": "f4g3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1780",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.15702005400089547,
+     "answer_s": 1.075618778995704,
+     "best_s": 1.0757325590238906,
+     "move": "e6h6",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.14725932601140812,
+     "answer_s": 0.9692940390086733,
+     "best_s": 0.9692981929983944,
+     "move": "e6h6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0623",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.10664907505270094,
+     "answer_s": 1.8883744860067964,
+     "best_s": 1.8885300800320692,
+     "move": "e4f5",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.13437849399633706,
+     "answer_s": 1.3787960750050843,
+     "best_s": 1.378835111972876,
+     "move": "e4f5",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1413",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.15636175399413332,
+     "answer_s": 0.8073982250061817,
+     "best_s": 0.8074476989568211,
+     "move": "g1f3",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.18134090100647882,
+     "answer_s": 1.3538645849912427,
+     "best_s": 1.3538683599908836,
+     "move": "g1f3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1710",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.191581672988832,
+     "answer_s": 2.9946122089750133,
+     "best_s": 2.99655790097313,
+     "move": "h2g3",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.2269229130470194,
+     "answer_s": 2.062120685004629,
+     "best_s": 2.0621296809986234,
+     "move": "h2g3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1973",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.2329253989737481,
+     "answer_s": 1.239942862011958,
+     "best_s": 1.2400096699711867,
+     "move": "a6b5",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.1445409670122899,
+     "answer_s": 1.1345263689872809,
+     "best_s": 1.134528431983199,
+     "move": "a6b5",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0214",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.15713642904302105,
+     "answer_s": 1.393054917047266,
+     "best_s": 1.3930602660402656,
+     "move": "d5e4",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.19392331899143755,
+     "answer_s": 1.1575909109669738,
+     "best_s": 1.1576028369599953,
+     "move": "d5e4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1488",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.2118121989769861,
+     "answer_s": 0.9222967599635012,
+     "best_s": 0.9223313159891404,
+     "move": "c2c3",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.1527661770232953,
+     "answer_s": 0.9679793560062535,
+     "best_s": 0.9679942540242337,
+     "move": "c2c3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1407",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.1536290979711339,
+     "answer_s": 2.2043397439992987,
+     "best_s": 2.2043505889596418,
+     "move": "g2g3",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.1746938549913466,
+     "answer_s": 1.7516084290109575,
+     "best_s": 1.7516668540192768,
+     "move": "g2g3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1341",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.1843805080279708,
+     "answer_s": 1.1916156120132655,
+     "best_s": 1.1916566040017642,
+     "move": "c8e6",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.1362694810377434,
+     "answer_s": 1.3177412490476854,
+     "best_s": 1.317747038032394,
+     "move": "c8e6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0430",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.13323021598625928,
+     "answer_s": 0.4121591150178574,
+     "best_s": 0.41216168500250205,
+     "move": "f8e7",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.21725673199398443,
+     "answer_s": 0.581905786995776,
+     "best_s": 0.5819438939797692,
+     "move": "f8e7",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1797",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.2068559000035748,
+     "answer_s": 1.186438228993211,
+     "best_s": 1.1865132140228525,
+     "move": "f3g5",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.17475526296766475,
+     "answer_s": 1.0077815229888074,
+     "best_s": 1.0077880639582872,
+     "move": "f3g5",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1283",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.15192321897484362,
+     "answer_s": 1.4701539099914953,
+     "best_s": 1.4702629250241444,
+     "move": "f1b5",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.19595276599284261,
+     "answer_s": 1.276572007976938,
+     "best_s": 1.2765826939721592,
+     "move": "f1b5",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0741",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.22552929201629013,
+     "answer_s": 1.3113825260079466,
+     "best_s": 1.3114689530339092,
+     "move": "g5c1",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.14370043203234673,
+     "answer_s": 1.4260235599940643,
+     "best_s": 1.4260937660001218,
+     "move": "g5c1",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0058",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.15904457500437275,
+     "answer_s": 2.904085849993862,
+     "best_s": 2.9042074909666553,
+     "move": "c3d4",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.2603528090403415,
+     "answer_s": 2.0679658700246364,
+     "best_s": 2.0680174800218083,
+     "move": "c3d4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1803",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.20536358299432322,
+     "answer_s": 1.328563168994151,
+     "best_s": 1.3286390450084582,
+     "move": "c8e6",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.1624770419439301,
+     "answer_s": 1.1843031799653545,
+     "best_s": 1.184397478995379,
+     "move": "c8e6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1794",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.14674849400762469,
+     "answer_s": 1.4842908889986575,
+     "best_s": 1.484400987974368,
+     "move": "f1e2",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.2079059820389375,
+     "answer_s": 1.5481699490337633,
+     "best_s": 1.548309585021343,
+     "move": "f1e2",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0501",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.20657299901358783,
+     "answer_s": 1.790886479022447,
+     "best_s": 1.7909514140337706,
+     "move": "g6e4",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.15758523100521415,
+     "answer_s": 2.2484336480265483,
+     "best_s": 2.2484346340061165,
+     "move": "g6e4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1148",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.1302628309931606,
+     "answer_s": 1.3866129629896022,
+     "best_s": 1.3866212380235083,
+     "move": "f8d6",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.1778638439718634,
+     "answer_s": 1.2736877329880372,
+     "best_s": 1.2737583089619875,
+     "move": "f8d6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1026",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.22653227299451828,
+     "answer_s": 1.3055413519614376,
+     "best_s": 1.3055950529524125,
+     "move": "b3b4",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.1330373859964311,
+     "answer_s": 1.4261597829754464,
+     "best_s": 1.4261607310036197,
+     "move": "b3b4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1994",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.11595971701899543,
+     "answer_s": 1.7645573080517352,
+     "best_s": 1.7646688860259019,
+     "move": "d5e4",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.1999567470047623,
+     "answer_s": 1.4197404690203257,
+     "best_s": 1.4197732100146823,
+     "move": "d5e4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0455",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.17142128699924797,
+     "answer_s": 1.580646995047573,
+     "best_s": 1.5806773630320095,
+     "move": "h7h6",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.1076004880014807,
+     "answer_s": 1.9360432989778928,
+     "best_s": 1.9360456020222045,
+     "move": "h7h6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0068",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.19394195097265765,
+     "answer_s": 1.9668076959787868,
+     "best_s": 1.9668094220105559,
+     "move": "g4e5",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.18361339601688087,
+     "answer_s": 1.238201776985079,
+     "best_s": 1.2382681340095587,
+     "move": "g4e5",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0776",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.20498532900819555,
+     "answer_s": 1.203165732033085,
+     "best_s": 1.2032167600118555,
+     "move": "b2b3",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.16324527497636154,
+     "answer_s": 1.4685526559478603,
+     "best_s": 1.4685604719561525,
+     "move": "b2b3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0283",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.15813298895955086,
+     "answer_s": 1.292779299954418,
+     "best_s": 1.2928169399965554,
+     "move": "d7e5",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.2217992949881591,
+     "answer_s": 1.26540890900651,
+     "best_s": 1.2654332189704292,
+     "move": "d7e5",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0562",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.2350660660304129,
+     "answer_s": 1.1186801220173948,
+     "best_s": 1.1187158770044334,
+     "move": "d3d4",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.13164179399609566,
+     "answer_s": 0.9233802069793455,
+     "best_s": 0.9233867059811018,
+     "move": "d3d4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1846",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.14322472899220884,
+     "answer_s": 1.4736288659623824,
+     "best_s": 1.4737174789770506,
+     "move": "f5e6",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.15880536002805457,
+     "answer_s": 1.2011675990070216,
+     "best_s": 1.2012124980101362,
+     "move": "f5e6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0781",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.19376587896840647,
+     "answer_s": 1.6467389509780332,
+     "best_s": 1.6467730409931391,
+     "move": "e8g8",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.11739659996237606,
+     "answer_s": 2.074340528983157,
+     "best_s": 2.0743447699933313,
+     "move": "e8g8",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1496",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.12210767500801012,
+     "answer_s": 1.4306930029997602,
+     "best_s": 1.4307359799859114,
+     "move": "f8e8",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.22074600198538974,
+     "answer_s": 1.3525255330023356,
+     "best_s": 1.352527373994235,
+     "move": "f8e8",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0732",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.23772036499576643,
+     "answer_s": 1.2556944559910335,
+     "best_s": 1.2557851509773172,
+     "move": "f2e3",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.14359174098353833,
+     "answer_s": 1.2868820920120925,
+     "best_s": 1.287007573992014,
+     "move": "f2e3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0740",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.1075818600365892,
+     "answer_s": 1.1166301009943709,
+     "best_s": 1.116634959995281,
+     "move": "d2d4",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.16027815802954137,
+     "answer_s": 0.9356478480040096,
+     "best_s": 0.9356601120089181,
+     "move": "d2d4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1209",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.15648107597371563,
+     "answer_s": 0.8989563679788262,
+     "best_s": 0.8989922429900616,
+     "move": "a5a4",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.10844651702791452,
+     "answer_s": 0.9304170780233108,
+     "best_s": 0.9304212720016949,
+     "move": "a5a4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1951",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.11618546402314678,
+     "answer_s": 0.8868568250327371,
+     "best_s": 0.886943468998652,
+     "move": "f2g4",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.15041671798098832,
+     "answer_s": 0.8089096890180372,
+     "best_s": 0.8089293779921718,
+     "move": "f2g4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0181",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.1407431429834105,
+     "answer_s": 1.1312265199958347,
+     "best_s": 1.131265332980547,
+     "move": "c1g5",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.10299270995892584,
+     "answer_s": 1.4417420229874551,
+     "best_s": 1.4417758979834616,
+     "move": "c1g5",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0131",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.10510549298487604,
+     "answer_s": 0.6360255230101757,
+     "best_s": 0.6361136710038409,
+     "move": "d8d7",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.13185774901648983,
+     "answer_s": 0.6113700789865106,
+     "best_s": 0.6113766939961351,
+     "move": "d8d7",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1551",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.1353943750145845,
+     "answer_s": 0.734604817989748,
+     "best_s": 0.7346115700202063,
+     "move": "h2h3",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.09710922098020092,
+     "answer_s": 0.7953858599648811,
+     "best_s": 0.7954625829588622,
+     "move": "h2h3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0558",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.0927049299934879,
+     "answer_s": 0.8357585489866324,
+     "best_s": 0.835761553957127,
+     "move": "c1e3",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.13199765398167074,
+     "answer_s": 0.7861729330033995,
+     "best_s": 0.7861816710210405,
+     "move": "c1e3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0275",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.13250693096779287,
+     "answer_s": 0.7755768569768406,
+     "best_s": 0.7756139849661849,
+     "move": "e1b1",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.0997081589885056,
+     "answer_s": 1.0012030299985781,
+     "best_s": 1.0012108009541407,
+     "move": "e1b1",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0709",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.08930519100977108,
+     "answer_s": 1.2270086660282686,
+     "best_s": 1.227094684028998,
+     "move": "b1c3",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.1348518060403876,
+     "answer_s": 0.9382701460272074,
+     "best_s": 0.9383191739907488,
+     "move": "b1c3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0893",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.13150978100020438,
+     "answer_s": 0.7340924920281395,
+     "best_s": 0.7341020260355435,
+     "move": "g4f3",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.09282288397662342,
+     "answer_s": 0.6219841609708965,
+     "best_s": 0.6219887849874794,
+     "move": "g4f3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0022",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.09088320500450209,
+     "answer_s": 0.9885290540405549,
+     "best_s": 0.9885340730543248,
+     "move": "f3e4",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.13350732199614868,
+     "answer_s": 0.9108870720374398,
+     "best_s": 0.91093043301953,
+     "move": "f3e4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0588",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.12949451303575188,
+     "answer_s": 1.125416851020418,
+     "best_s": 1.125426912039984,
+     "move": "e7e6",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.09014354000100866,
+     "answer_s": 1.595303189009428,
+     "best_s": 1.5953895089915022,
+     "move": "e7e6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0207",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.08816972700878978,
+     "answer_s": 0.9904727690154687,
+     "best_s": 0.990475578000769,
+     "move": "g1f3",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.13083252403885126,
+     "answer_s": 0.7317953089950606,
+     "best_s": 0.7318272829870693,
+     "move": "g1f3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1078",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.1278759699780494,
+     "answer_s": 0.5649715249892324,
+     "best_s": 0.5649782060063444,
+     "move": "f4g4",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.0889736520475708,
+     "answer_s": 0.4676788910292089,
+     "best_s": 0.4677482760162093,
+     "move": "f4g4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1405",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.09196153999073431,
+     "answer_s": 0.6925597029621713,
+     "best_s": 0.6926448890008032,
+     "move": "d6e5",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.1294231730280444,
+     "answer_s": 0.7419373500160873,
+     "best_s": 0.7419437780044973,
+     "move": "d6e5",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0816",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.1311808240134269,
+     "answer_s": 0.7080329709569924,
+     "best_s": 0.7080423950101249,
+     "move": "c2c4",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.09370248101186007,
+     "answer_s": 0.8294710880145431,
+     "best_s": 0.829478379979264,
+     "move": "c2c4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1601",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.08938687102636322,
+     "answer_s": 1.0723943469929509,
+     "best_s": 1.0723986030207016,
+     "move": "b4c3",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.13227664498845115,
+     "answer_s": 0.8452869119937532,
+     "best_s": 0.8453138989862055,
+     "move": "b4c3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1681",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.13083499000640586,
+     "answer_s": 0.8819095710059628,
+     "best_s": 0.8819444759865291,
+     "move": "d7e5",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.0971597139723599,
+     "answer_s": 1.141756942961365,
+     "best_s": 1.1417598049738444,
+     "move": "d7e5",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1543",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.0938591489684768,
+     "answer_s": 0.5655218829633668,
+     "best_s": 0.5656036569853313,
+     "move": "c8b7",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.1321465839864686,
+     "answer_s": 0.685012565983925,
+     "best_s": 0.685023101978004,
+     "move": "c8b7",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1149",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.13336940598674119,
+     "answer_s": 0.4836886510020122,
+     "best_s": 0.4837195340078324,
+     "move": "h3f1",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.09371274599106982,
+     "answer_s": 0.3428353130002506,
+     "best_s": 0.342844606959261,
+     "move": "h3f1",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0254",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.08854921901365742,
+     "answer_s": 0.5312922060256824,
+     "best_s": 0.5313929470139556,
+     "move": "d7c8",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.13308214797871187,
+     "answer_s": 0.6334199159755372,
+     "best_s": 0.6334265449550003,
+     "move": "d7c8",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0129",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.12858558702282608,
+     "answer_s": 0.7485136309987865,
+     "best_s": 0.7485235349740833,
+     "move": "g1f3",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.09680975700030103,
+     "answer_s": 0.9053871679934673,
+     "best_s": 0.9053910739603452,
+     "move": "g1f3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1540",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.0884873800096102,
+     "answer_s": 0.8512459680205211,
+     "best_s": 0.8512776030111127,
+     "move": "a4a1",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.1304652799735777,
+     "answer_s": 0.7036662239697762,
+     "best_s": 0.7036951570189558,
+     "move": "a4a1",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1570",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.1316268289810978,
+     "answer_s": 1.3611316669848748,
+     "best_s": 1.3611725639784709,
+     "move": "c6e7",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.0959358139662072,
+     "answer_s": 1.935436880972702,
+     "best_s": 1.9354432440013625,
+     "move": "c6e7",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0599",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.09195262199500576,
+     "answer_s": 1.1297593520139344,
+     "best_s": 1.1297602989943698,
+     "move": "g1f3",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.13251663197297603,
+     "answer_s": 0.8293234399752691,
+     "best_s": 0.8293518259888515,
+     "move": "g1f3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1372",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.13812989101279527,
+     "answer_s": 0.5596487849834375,
+     "best_s": 0.5596559640252963,
+     "move": "c5c3",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.09848733799299225,
+     "answer_s": 0.5029523510020226,
+     "best_s": 0.5030784779810347,
+     "move": "c5c3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1707",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.09425658802501857,
+     "answer_s": 1.6244460379821248,
+     "best_s": 1.6245670809876174,
+     "move": "h2h4",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.13108917995123193,
+     "answer_s": 1.226862209965475,
+     "best_s": 1.2268720989814028,
+     "move": "h2h4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1783",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.1306080209906213,
+     "answer_s": 0.7679735809797421,
+     "best_s": 0.7679812400019728,
+     "move": "f6e4",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.09417024202411994,
+     "answer_s": 0.8761362670338713,
+     "best_s": 0.8762644660309888,
+     "move": "f6e4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0850",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.0923634140053764,
+     "answer_s": 1.019229125988204,
+     "best_s": 1.0192353029851802,
+     "move": "d8d5",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.1340756700374186,
+     "answer_s": 0.7447980970027857,
+     "best_s": 0.7448336980305612,
+     "move": "d8d5",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1132",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.13133430801099166,
+     "answer_s": 0.9407281099702232,
+     "best_s": 0.9407958929659799,
+     "move": "d6b8",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.09515033796196803,
+     "answer_s": 1.220186908962205,
+     "best_s": 1.220312040997669,
+     "move": "d6b8",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0561",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.08825823001097888,
+     "answer_s": 1.1202578780357726,
+     "best_s": 1.1203997630509548,
+     "move": "b1c3",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.1326902189757675,
+     "answer_s": 0.8660127989714965,
+     "best_s": 0.8660206309868954,
+     "move": "b1c3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0142",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.1256762010161765,
+     "answer_s": 0.5920350610394962,
+     "best_s": 0.5920444260118529,
+     "move": "b2c3",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.0973633179673925,
+     "answer_s": 0.4968458419898525,
+     "best_s": 0.4968494559871033,
+     "move": "b2c3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0647",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.09052925399737433,
+     "answer_s": 0.577609070984181,
+     "best_s": 0.5777120160055347,
+     "move": "d3c2",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.13125478703295812,
+     "answer_s": 0.7203982020146213,
+     "best_s": 0.7204800680046901,
+     "move": "d3c2",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1327",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.12995436397613958,
+     "answer_s": 0.7920855569536798,
+     "best_s": 0.7921172059723176,
+     "move": "g1f3",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.0887374829617329,
+     "answer_s": 1.0755998119711876,
+     "best_s": 1.075605435995385,
+     "move": "g1f3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0719",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.0899891959852539,
+     "answer_s": 0.43966843996895477,
+     "best_s": 0.4396754559711553,
+     "move": "f3e2",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.13212887098779902,
+     "answer_s": 0.4954277519718744,
+     "best_s": 0.4954386259778403,
+     "move": "f3e2",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0578",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.13085688196588308,
+     "answer_s": 0.7162072790088132,
+     "best_s": 0.7162393809994683,
+     "move": "c4d5",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.10373230400728062,
+     "answer_s": 0.5528124810080044,
+     "best_s": 0.5529375129844993,
+     "move": "c4d5",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1853",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.09340564801823348,
+     "answer_s": 0.6959704969776794,
+     "best_s": 0.6960547110065818,
+     "move": "b1c3",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.13033135200385004,
+     "answer_s": 0.7180821950314566,
+     "best_s": 0.7180891140014865,
+     "move": "b1c3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0227",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.13262822304386646,
+     "answer_s": 0.6364404930500314,
+     "best_s": 0.6364502760116011,
+     "move": "f8g7",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.09689653100213036,
+     "answer_s": 0.7349818949587643,
+     "best_s": 0.7350792699726298,
+     "move": "f8g7",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0088",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.08912089100340381,
+     "answer_s": 1.2049389790045097,
+     "best_s": 1.20505997503642,
+     "move": "h5h7",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.13206262001767755,
+     "answer_s": 0.9248474999913014,
+     "best_s": 0.9248571450007148,
+     "move": "h5h7",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0527",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.1293654430191964,
+     "answer_s": 0.6936825860175304,
+     "best_s": 0.6936935859848745,
+     "move": "g5f6",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.09271110803820193,
+     "answer_s": 0.5494629600434564,
+     "best_s": 0.549549677001778,
+     "move": "g5f6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1963",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.09069135197205469,
+     "answer_s": 0.881707259977702,
+     "best_s": 0.8818113550078124,
+     "move": "h7g6",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.12740581098478287,
+     "answer_s": 0.688065463968087,
+     "best_s": 0.6880986639880575,
+     "move": "h7g6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1467",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.13629566796589643,
+     "answer_s": 1.459206078958232,
+     "best_s": 1.4592435410013422,
+     "move": "e6c7",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.08933327998965979,
+     "answer_s": 2.2436095459852368,
+     "best_s": 2.243687615962699,
+     "move": "e6c7",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0932",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.0960857979953289,
+     "answer_s": 0.8731786569696851,
+     "best_s": 0.873307524016127,
+     "move": "e1g1",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.1283798319636844,
+     "answer_s": 0.7102371109649539,
+     "best_s": 0.7102647639694624,
+     "move": "e1g1",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0252",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.1336040889727883,
+     "answer_s": 1.0788790209917352,
+     "best_s": 1.0789192749653012,
+     "move": "c6d6",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.09808384603820741,
+     "answer_s": 1.438551573024597,
+     "best_s": 1.438679451995995,
+     "move": "c6d6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1830",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.09388237702660263,
+     "answer_s": 0.5116230429848656,
+     "best_s": 0.5116377780213952,
+     "move": "h4a4",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.13148628501221538,
+     "answer_s": 0.6309257950051688,
+     "best_s": 0.6309365570195951,
+     "move": "h4a4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1782",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.13471511198440567,
+     "answer_s": 0.8744322310085408,
+     "best_s": 0.8744666359853,
+     "move": "b8c6",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.08935044897953048,
+     "answer_s": 1.1074642639723606,
+     "best_s": 1.1074724959908053,
+     "move": "b8c6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0030",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.09464225301053375,
+     "answer_s": 1.1050844360142946,
+     "best_s": 1.1051722450065427,
+     "move": "a2a1",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.1340749059454538,
+     "answer_s": 0.8220864539616741,
+     "best_s": 0.8220965929795057,
+     "move": "a2a1",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1007",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.12890283402521163,
+     "answer_s": 0.7133358370047063,
+     "best_s": 0.7133427149965428,
+     "move": "a2a4",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.08979190100217238,
+     "answer_s": 0.8335135509842075,
+     "best_s": 0.8335534709622152,
+     "move": "a2a4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1256",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.09480708203045651,
+     "answer_s": 0.6210379549884237,
+     "best_s": 0.6210425610188395,
+     "move": "d7f6",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.12866095098434016,
+     "answer_s": 0.6745775730232708,
+     "best_s": 0.6745859709917568,
+     "move": "d7f6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1368",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.1312802920001559,
+     "answer_s": 0.6029067130293697,
+     "best_s": 0.6029740429949015,
+     "move": "a3b4",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.096986762015149,
+     "answer_s": 0.48769650503527373,
+     "best_s": 0.4877140020253137,
+     "move": "a3b4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1925",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.08823973999824375,
+     "answer_s": 0.5347858809982426,
+     "best_s": 0.5347942020162009,
+     "move": "a6b4",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.12989181000739336,
+     "answer_s": 0.6477519510081038,
+     "best_s": 0.6477615010226145,
+     "move": "a6b4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1961",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.13064394798129797,
+     "answer_s": 0.711292304971721,
+     "best_s": 0.7112988029839471,
+     "move": "a7a6",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.09148286801064387,
+     "answer_s": 0.7548097639810294,
+     "best_s": 0.7548432759940624,
+     "move": "a7a6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0391",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.08836495695868507,
+     "answer_s": 0.5652052949881181,
+     "best_s": 0.5652366879512556,
+     "move": "f3g4",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.13029030000325292,
+     "answer_s": 0.5832711280090734,
+     "best_s": 0.5832937069935724,
+     "move": "f3g4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1025",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.13103200600016862,
+     "answer_s": 0.7329034939757548,
+     "best_s": 0.7329571500304155,
+     "move": "e4d6",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.10267328901682049,
+     "answer_s": 0.5977345920400694,
+     "best_s": 0.5977356910007074,
+     "move": "e4d6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0788",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.09153559600235894,
+     "answer_s": 0.8096731139812618,
+     "best_s": 0.8096820950158872,
+     "move": "c6d4",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.13213357503991574,
+     "answer_s": 0.7658446640125476,
+     "best_s": 0.7658511660411023,
+     "move": "c6d4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1974",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.13262451300397515,
+     "answer_s": 0.6414742749766447,
+     "best_s": 0.6414855089969933,
+     "move": "a6a7",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.08927312499145046,
+     "answer_s": 0.6871837149956264,
+     "best_s": 0.6872720459941775,
+     "move": "a6a7",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0157",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.09451361000537872,
+     "answer_s": 0.6753039000323042,
+     "best_s": 0.6754101520054974,
+     "move": "c7d7",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.13315207499545068,
+     "answer_s": 0.7364686959772371,
+     "best_s": 0.736475117970258,
+     "move": "c7d7",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1895",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.1312510420102626,
+     "answer_s": 0.9061230799998157,
+     "best_s": 0.9062149240053259,
+     "move": "f1g2",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.10605015599867329,
+     "answer_s": 1.168199460953474,
+     "best_s": 1.1683094459585845,
+     "move": "f1g2",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1907",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.0972694790107198,
+     "answer_s": 0.49789442599285394,
+     "best_s": 0.49799647997133434,
+     "move": "g7f6",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.1312986959819682,
+     "answer_s": 0.634373888024129,
+     "best_s": 0.6343803930212744,
+     "move": "g7f6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1364",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.13743713597068563,
+     "answer_s": 0.7990189569536597,
+     "best_s": 0.7990542849875055,
+     "move": "h8a8",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.09702172299148515,
+     "answer_s": 1.007633090019226,
+     "best_s": 1.0077131940051913,
+     "move": "h8a8",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1176",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.09297620900906622,
+     "answer_s": 1.324544970993884,
+     "best_s": 1.3246272669639438,
+     "move": "g8f6",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.133887964009773,
+     "answer_s": 1.0089620579965413,
+     "best_s": 1.0089739779941738,
+     "move": "g8f6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1060",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.14031256904127076,
+     "answer_s": 0.5438049490330741,
+     "best_s": 0.543827981047798,
+     "move": "e3f3",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.08927262498764321,
+     "answer_s": 0.443710908992216,
+     "best_s": 0.4438085950096138,
+     "move": "e3f3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0851",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.09112745302263647,
+     "answer_s": 0.6065205720369704,
+     "best_s": 0.6065997999976389,
+     "move": "c8h8",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.13302765204571187,
+     "answer_s": 0.7036139100091532,
+     "best_s": 0.7036406910046935,
+     "move": "c8h8",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0248",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.12960321799619123,
+     "answer_s": 0.6933846639585681,
+     "best_s": 0.6933912469539791,
+     "move": "g1f3",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.09513980598421767,
+     "answer_s": 0.6446563539793715,
+     "best_s": 0.6447406449588016,
+     "move": "g1f3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1948",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.08965403400361538,
+     "answer_s": 1.0884028549771756,
+     "best_s": 1.0884970739716664,
+     "move": "d5g5",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.13219198799924925,
+     "answer_s": 0.8398173459572718,
+     "best_s": 0.8398527989629656,
+     "move": "d5g5",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1871",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.1288100840174593,
+     "answer_s": 0.6672724050004035,
+     "best_s": 0.6672819470404647,
+     "move": "b8c6",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.09731916099553928,
+     "answer_s": 0.8116677459911443,
+     "best_s": 0.8117425569798797,
+     "move": "b8c6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1769",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.08940857602283359,
+     "answer_s": 0.5624034500215203,
+     "best_s": 0.5624885750003159,
+     "move": "f3d4",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.1302599780028686,
+     "answer_s": 0.6734799290425144,
+     "best_s": 0.6734865060425363,
+     "move": "f3d4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1274",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.13845383399166167,
+     "answer_s": 0.6814193230238743,
+     "best_s": 0.6814529779949225,
+     "move": "a2b3",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.08848676999332383,
+     "answer_s": 0.8367202350054868,
+     "best_s": 0.8368357169674709,
+     "move": "a2b3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0448",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.08920001098886132,
+     "answer_s": 0.5936638499842957,
+     "best_s": 0.5937682170188054,
+     "move": "c3d5",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.13154862396186218,
+     "answer_s": 0.7090078080072999,
+     "best_s": 0.7090184559929185,
+     "move": "c3d5",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0238",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.1352133189793676,
+     "answer_s": 0.7629412339883856,
+     "best_s": 0.7629480729810894,
+     "move": "e7e5",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.0907882250030525,
+     "answer_s": 0.7653298430377617,
+     "best_s": 0.7653373969951645,
+     "move": "e7e5",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1017",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.09017927700188011,
+     "answer_s": 1.7762760019977577,
+     "best_s": 1.7763676830218174,
+     "move": "f1d1",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.1295381499803625,
+     "answer_s": 1.1964521239860915,
+     "best_s": 1.1965009989799,
+     "move": "f1d1",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0291",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.13060636102454737,
+     "answer_s": 0.741865765012335,
+     "best_s": 0.7418766479822807,
+     "move": "d3b5",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.10440512100467458,
+     "answer_s": 0.7884792870027013,
+     "best_s": 0.7885662029730156,
+     "move": "d3b5",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1691",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.09488550899550319,
+     "answer_s": 1.2387180170044303,
+     "best_s": 1.2388378559844568,
+     "move": "g8f6",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.13447053701383993,
+     "answer_s": 1.1036976560135372,
+     "best_s": 1.1037475090124644,
+     "move": "g8f6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1952",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.14501622301759198,
+     "answer_s": 1.0314941700198688,
+     "best_s": 1.031524359015748,
+     "move": "f4f3",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.10576053900877014,
+     "answer_s": 1.3324556780280545,
+     "best_s": 1.3325922830263153,
+     "move": "f4f3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0134",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.11359501798870042,
+     "answer_s": 2.176232806988992,
+     "best_s": 2.1762429159716703,
+     "move": "f2f3",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.1588636310189031,
+     "answer_s": 1.6652951600262895,
+     "best_s": 1.6653474260238,
+     "move": "f2f3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0093",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.14999272499699146,
+     "answer_s": 1.0146002910332754,
+     "best_s": 1.014610606012866,
+     "move": "g8f6",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.13240572100039572,
+     "answer_s": 1.1191951090004295,
+     "best_s": 1.1192029740195721,
+     "move": "g8f6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1517",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.11354070802917704,
+     "answer_s": 0.7508129840134643,
+     "best_s": 0.7508216199930757,
+     "move": "f7e8",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.16278752399375662,
+     "answer_s": 0.832391663978342,
+     "best_s": 0.8324204289820045,
+     "move": "f7e8",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0094",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.16681837901705876,
+     "answer_s": 1.329420445021242,
+     "best_s": 1.329468709998764,
+     "move": "c8b7",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.12986050499603152,
+     "answer_s": 1.5162998129962943,
+     "best_s": 1.5163089580019005,
+     "move": "c8b7",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1566",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.14735073799965903,
+     "answer_s": 1.4039272139780223,
+     "best_s": 1.4039357929723337,
+     "move": "b7b5",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.19825943396426737,
+     "answer_s": 1.4420377539936453,
+     "best_s": 1.4421015930129215,
+     "move": "b7b5",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0120",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.1736115600215271,
+     "answer_s": 0.6102439980022609,
+     "best_s": 0.6103055920102634,
+     "move": "g4h5",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.1312979360227473,
+     "answer_s": 0.5459241880453192,
+     "best_s": 0.5459259380004369,
+     "move": "g4h5",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0973",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.13831007096450776,
+     "answer_s": 2.643110535980668,
+     "best_s": 2.64311473100679,
+     "move": "f8b8",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.17534851201344281,
+     "answer_s": 2.1801234620506875,
+     "best_s": 2.180196433037054,
+     "move": "f8b8",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0359",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.23511682398384437,
+     "answer_s": 1.5126956930034794,
+     "best_s": 1.512705779983662,
+     "move": "g8e7",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.1467060639988631,
+     "answer_s": 1.5650129319983535,
+     "best_s": 1.5651471369783394,
+     "move": "g8e7",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0813",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.15310248703463003,
+     "answer_s": 0.9622915360378101,
+     "best_s": 0.9624139459920116,
+     "move": "b5c4",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.18227690196363255,
+     "answer_s": 0.871011751005426,
+     "best_s": 0.8710353759815916,
+     "move": "b5c4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1447",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.1767586389905773,
+     "answer_s": 1.2678989539854228,
+     "best_s": 1.2679592550266534,
+     "move": "e4d5",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.1482620210153982,
+     "answer_s": 1.2967520069796592,
+     "best_s": 1.2967530110036023,
+     "move": "e4d5",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0199",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.13028160203248262,
+     "answer_s": 1.1151445049908943,
+     "best_s": 1.1151497809914872,
+     "move": "e1g1",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.18568045599386096,
+     "answer_s": 1.1306852170382626,
+     "best_s": 1.1307561130379327,
+     "move": "e1g1",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0596",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.23263003799365833,
+     "answer_s": 1.4048199160024524,
+     "best_s": 1.404890317004174,
+     "move": "c5e6",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.1428912960109301,
+     "answer_s": 1.539111172023695,
+     "best_s": 1.5391194309922867,
+     "move": "c5e6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1642",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.14786749699851498,
+     "answer_s": 2.5750028490438126,
+     "best_s": 2.5750113200047053,
+     "move": "d3e2",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.19349437998607755,
+     "answer_s": 1.8087656939751469,
+     "best_s": 1.8088236229959875,
+     "move": "d3e2",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0019",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.19717868097359315,
+     "answer_s": 1.33987971796887,
+     "best_s": 1.3399339210009202,
+     "move": "f1e2",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.1464183609932661,
+     "answer_s": 1.2162320330389775,
+     "best_s": 1.2162725219968706,
+     "move": "f1e2",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1466",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.15547642100136727,
+     "answer_s": 0.972456790972501,
+     "best_s": 0.9725919149932452,
+     "move": "g2f1",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.18140424601733685,
+     "answer_s": 0.8313218700350262,
+     "best_s": 0.8313730439986102,
+     "move": "g2f1",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0096",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.17224758700467646,
+     "answer_s": 0.9668551650247537,
+     "best_s": 0.9668643900076859,
+     "move": "c3d4",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.15329988102894276,
+     "answer_s": 0.8331267260364257,
+     "best_s": 0.8332589580095373,
+     "move": "c3d4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1323",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.16893799602985382,
+     "answer_s": 2.2709932060097344,
+     "best_s": 2.2709981339867227,
+     "move": "f3e4",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.1858750359970145,
+     "answer_s": 1.7762576299719512,
+     "best_s": 1.7763075369875878,
+     "move": "f3e4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0717",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.18164683500071988,
+     "answer_s": 1.2070265430375002,
+     "best_s": 1.20709074503975,
+     "move": "f1f2",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.14874691696604714,
+     "answer_s": 1.1606193520128727,
+     "best_s": 1.1606267669703811,
+     "move": "f1f2",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1656",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.1247796060051769,
+     "answer_s": 0.835267611022573,
+     "best_s": 0.8353849510313012,
+     "move": "f2g3",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.1796777659910731,
+     "answer_s": 1.0115559980040416,
+     "best_s": 1.011563079955522,
+     "move": "f2g3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1999",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.1764194740098901,
+     "answer_s": 1.1006861950154416,
+     "best_s": 1.1006961449747905,
+     "move": "e1g1",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.1254365260247141,
+     "answer_s": 0.9587449710234068,
+     "best_s": 0.9588463820400648,
+     "move": "e1g1",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1470",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.10791008704109117,
+     "answer_s": 2.072759621019941,
+     "best_s": 2.0728598040295765,
+     "move": "d4g4",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.1592150780488737,
+     "answer_s": 1.6401679230039008,
+     "best_s": 1.6402311190031469,
+     "move": "d4g4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0580",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.1621878069709055,
+     "answer_s": 0.9091904030065052,
+     "best_s": 0.9092330239946023,
+     "move": "e7d5",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.13506774802226573,
+     "answer_s": 0.8749623410403728,
+     "best_s": 0.8750533310230821,
+     "move": "e7d5",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0859",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.12263983802404255,
+     "answer_s": 1.1223220140091144,
+     "best_s": 1.1224164650193416,
+     "move": "g8f6",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.14769549702759832,
+     "answer_s": 0.9937286920030601,
+     "best_s": 0.9937397420289926,
+     "move": "g8f6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0539",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.14955350704258308,
+     "answer_s": 0.8181957860360853,
+     "best_s": 0.8182298720348626,
+     "move": "d7a4",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.12590700900182128,
+     "answer_s": 0.6503222250030376,
+     "best_s": 0.6503268479718827,
+     "move": "d7a4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0938",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.09856718801893294,
+     "answer_s": 0.5584916720399633,
+     "best_s": 0.5585671230219305,
+     "move": "d4e5",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.14177644200390205,
+     "answer_s": 0.6513773719780147,
+     "best_s": 0.6513878109981306,
+     "move": "d4e5",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0310",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.1282060730154626,
+     "answer_s": 0.8014231150154956,
+     "best_s": 0.8014324679970741,
+     "move": "g8f6",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.1035154010169208,
+     "answer_s": 1.0289142369874753,
+     "best_s": 1.028921396995429,
+     "move": "g8f6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1088",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.09258769900770858,
+     "answer_s": 0.7602081749937497,
+     "best_s": 0.7602164329728112,
+     "move": "c4b2",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.13298105500871316,
+     "answer_s": 0.7063942659879103,
+     "best_s": 0.706438792985864,
+     "move": "c4b2",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1724",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.128110357967671,
+     "answer_s": 0.7561367659945972,
+     "best_s": 0.7561751519679092,
+     "move": "b5b3",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.09367153997300193,
+     "answer_s": 0.6806735029676929,
+     "best_s": 0.6806776659796014,
+     "move": "b5b3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0316",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.08915355999488384,
+     "answer_s": 0.8743314269813709,
+     "best_s": 0.8744197799824178,
+     "move": "e8g8",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.12946360500063747,
+     "answer_s": 0.7862451410037465,
+     "best_s": 0.7862522609648295,
+     "move": "e8g8",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1166",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.12782650103326887,
+     "answer_s": 0.7524392030318268,
+     "best_s": 0.7524788490263745,
+     "move": "a7d7",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.08833502500783652,
+     "answer_s": 0.9210238909581676,
+     "best_s": 0.9210310569615103,
+     "move": "a7d7",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0878",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.09254595101810992,
+     "answer_s": 0.5683377530076541,
+     "best_s": 0.5684069140115753,
+     "move": "a7b6",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.134478782012593,
+     "answer_s": 0.6713407200295478,
+     "best_s": 0.6713447429938242,
+     "move": "a7b6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0200",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.12473813100950792,
+     "answer_s": 0.7840779869584367,
+     "best_s": 0.7841164409765042,
+     "move": "b7a6",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.14106326800538227,
+     "answer_s": 1.0448208640445955,
+     "best_s": 1.044822779018432,
+     "move": "b7a6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0334",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.1498572409618646,
+     "answer_s": 1.4359365639975294,
+     "best_s": 1.4359417830128223,
+     "move": "h7h8",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.19037371705053374,
+     "answer_s": 1.198633405030705,
+     "best_s": 1.1986728820484132,
+     "move": "h7h8",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0034",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.19467195600736886,
+     "answer_s": 1.694450101989787,
+     "best_s": 1.6945110619999468,
+     "move": "f3e5",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.14935357199283317,
+     "answer_s": 2.2166503610205837,
+     "best_s": 2.2167866199743003,
+     "move": "f3e5",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0185",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.1277046920149587,
+     "answer_s": 1.079418629000429,
+     "best_s": 1.0794260330148973,
+     "move": "f8g7",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.15400786203099415,
+     "answer_s": 1.1696276330039836,
+     "best_s": 1.1696830529836006,
+     "move": "f8g7",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0012",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.16284259100211784,
+     "answer_s": 1.31766256300034,
+     "best_s": 1.317721672996413,
+     "move": "b2c1",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.14202064700657502,
+     "answer_s": 1.5135081839980558,
+     "best_s": 1.513510007003788,
+     "move": "b2c1",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1240",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.1499221270205453,
+     "answer_s": 1.0982470770250075,
+     "best_s": 1.0984090160345659,
+     "move": "f3d4",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.17757291899761185,
+     "answer_s": 1.212757597968448,
+     "best_s": 1.2128242509788834,
+     "move": "f3d4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0651",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.1812112100305967,
+     "answer_s": 1.1098382599884644,
+     "best_s": 1.109850605018437,
+     "move": "a7a6",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.13648321299115196,
+     "answer_s": 1.2091154429945163,
+     "best_s": 1.2091240989975631,
+     "move": "a7a6",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0187",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.1343081170343794,
+     "answer_s": 1.9670787500217557,
+     "best_s": 1.9670867720269598,
+     "move": "b3c4",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.18265352095477283,
+     "answer_s": 1.673184379003942,
+     "best_s": 1.673270503000822,
+     "move": "b3c4",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1096",
+   "phase": "middlegame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.21295352099696174,
+     "answer_s": 1.2023102149832994,
+     "best_s": 1.2023757039569318,
+     "move": "f7f5",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.16013796400511637,
+     "answer_s": 1.0342226129723713,
+     "best_s": 1.0343256890191697,
+     "move": "f7f5",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1962",
+   "phase": "opening",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.14283656503539532,
+     "answer_s": 1.549756980035454,
+     "best_s": 1.5498045720160007,
+     "move": "f1d3",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.1888128420105204,
+     "answer_s": 1.418135236017406,
+     "best_s": 1.4181831380119547,
+     "move": "f1d3",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0015",
+   "phase": "endgame",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.18263905501225963,
+     "answer_s": 0.9565785489976406,
+     "best_s": 0.9565897709690034,
+     "move": "e2g2",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.14529238297836855,
+     "answer_s": 0.8225818520295434,
+     "best_s": 0.8227026230306365,
+     "move": "e2g2",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0249",
+   "phase": "middlegame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.13832789700245485,
+     "answer_s": 0.8380644529825076,
+     "best_s": 0.8380661960109137,
+     "move": "e8e7",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.17214032803894952,
+     "answer_s": 0.9502657650155015,
+     "best_s": 0.9502859110361896,
+     "move": "e8e7",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-0880",
+   "phase": "opening",
+   "order": [
+    "python",
+    "rust"
+   ],
+   "results": {
+    "python": {
+     "first_s": 0.22766796901123598,
+     "answer_s": 1.6620021639973857,
+     "best_s": 1.6620250400155783,
+     "move": "c1g5",
+     "device": "cpu"
+    },
+    "rust": {
+     "first_s": 0.14716077398043126,
+     "answer_s": 2.1090105319744907,
+     "best_s": 2.109018218005076,
+     "move": "c1g5",
+     "device": "cpu"
+    }
+   }
+  },
+  {
+   "id": "e2e-1636",
+   "phase": "endgame",
+   "order": [
+    "rust",
+    "python"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.15706944704288617,
+     "answer_s": 1.8002454520319588,
+     "best_s": 1.8002509489888325,
+     "move": "e4f5",
+     "device": "cpu"
+    },
+    "python": {
+     "first_s": 0.1983587330323644,
+     "answer_s": 1.3408054240280762,
+     "best_s": 1.3408790180110373,
+     "move": "e4f5",
+     "device": "cpu"
+    }
+   }
+  }
+ ],
+ "error": null,
+ "summary": {
+  "stats": {
+   "python": {
+    "first_s": {
+     "n": 200,
+     "median": 0.13415550903300755,
+     "p90": 0.20498532900819555,
+     "max": 0.2603528090403415
+    },
+    "answer_s": {
+     "n": 200,
+     "median": 0.8294485319929663,
+     "p90": 1.418135236017406,
+     "max": 2.1801234620506875
+    },
+    "best_s": {
+     "n": 200,
+     "median": 0.8294685049913824,
+     "p90": 1.4181831380119547,
+     "max": 2.180196433037054
+    }
+   },
+   "rust": {
+    "first_s": {
+     "n": 200,
+     "median": 0.09721459649153985,
+     "p90": 0.1498572409618646,
+     "max": 0.19394195097265765
+    },
+    "answer_s": {
+     "n": 200,
+     "median": 0.9740416874992661,
+     "p90": 1.8002454520319588,
+     "max": 2.9946122089750133
+    },
+    "best_s": {
+     "n": 200,
+     "median": 0.9741119465033989,
+     "p90": 1.8002509489888325,
+     "max": 2.99655790097313
+    }
+   }
+  },
+  "same_move_rate": 1.0
+ }
+}

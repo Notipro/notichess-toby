@@ -1,0 +1,534 @@
+{
+ "meta": {
+  "date": "2026-12-13T20:50:07",
+  "host": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "args": {
+   "engine": [
+    "rust=bin/notichess-toby-macos-aarch64"
+   ],
+   "build": false,
+   "positions": 100,
+   "warmup": 2,
+   "seed": 20261213,
+   "device": "gpu",
+   "threads": 0,
+   "deepening": "on",
+   "fixtures": null,
+   "timeout": 600,
+   "out": "parite-metal.json",
+   "reference": true,
+   "display": "standard",
+   "print_json": false,
+   "self_test": false
+  },
+  "prob_tol": 0.001,
+  "engine": [
+   "bin/notichess-toby-macos-aarch64"
+  ]
+ },
+ "device": "metal",
+ "cases": [
+  {
+   "id": "e2e-0016",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0036",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0044",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0060",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0072",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0084",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0144",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0152",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0160",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0176",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0180",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0188",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0204",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0216",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0232",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0252",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0268",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0276",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0288",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0296",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0328",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0352",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0376",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0380",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0396",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0400",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0420",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0460",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0468",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0472",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0488",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0492",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0536",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0556",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0588",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0644",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0692",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0724",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0752",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0780",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0804",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0856",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0860",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0928",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0936",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0944",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-0976",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1012",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1028",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1060",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1080",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1096",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1112",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1160",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1168",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1248",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1292",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1296",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1300",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1368",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1388",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1392",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1408",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1432",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1436",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1452",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1488",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1512",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1564",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1580",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1600",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1632",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1680",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1684",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1704",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1712",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1740",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1780",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1824",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1884",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1896",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1912",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1924",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1944",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1956",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1960",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "e2e-1980",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "limits-castling-history_long-0",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "limits-castling-through_check-1",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "limits-display-01",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "limits-en_passant-no_capturer-0",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "limits-mate-insufficient_capture-1",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "limits-protocol-multipv_zero",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "limits-protocol-short_fen",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "limits-ratings-03_b",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "limits-ratings-11_b",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "limits-ratings-12_w",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "limits-repetition-fivefold-2",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "limits-repetition-rights_lost-1",
+   "status": "same",
+   "same_best": true
+  },
+  {
+   "id": "limits-transform-w_h4",
+   "status": "same",
+   "same_best": true
+  }
+ ],
+ "error": null,
+ "max_gaps": {}
+}

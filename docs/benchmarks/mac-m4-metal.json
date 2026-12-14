@@ -1,0 +1,1686 @@
+{
+ "meta": {
+  "date": "2026-12-13T20:53:45",
+  "host": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "cpus": 10,
+  "args": {
+   "engine": [
+    "rust=bin/notichess-toby-macos-aarch64"
+   ],
+   "build": false,
+   "positions": 100,
+   "warmup": 2,
+   "seed": 20261213,
+   "device": "gpu",
+   "threads": 0,
+   "deepening": "off",
+   "fixtures": null,
+   "timeout": 600,
+   "out": "vitesse-metal.json",
+   "reference": false,
+   "display": "standard",
+   "print_json": false,
+   "self_test": false
+  },
+  "options": {
+   "Display": "Standard",
+   "MultiPV": "500",
+   "UCI_ShowWDL": "true",
+   "Provisional Lines": "true",
+   "Move Evaluations": "Toby 2",
+   "Position Evaluation": "Toby 2",
+   "Base Time": "0",
+   "Increment": "-1",
+   "Deepening": "false",
+   "Network Device": "GPU",
+   "Network Threads": "0"
+  },
+  "notes": [],
+  "go": "movetime 600000"
+ },
+ "engines": {
+  "rust": {
+   "cmd": [
+    "bin/notichess-toby-macos-aarch64"
+   ],
+   "load_s": [
+    1.1469924168195575,
+    1.072354167001322,
+    1.0926410418469459
+   ],
+   "load_mean_s": 1.1039958752226084,
+   "first_go_s": 1.197933959076181,
+   "device": "metal",
+   "peak_kb": 1447856,
+   "peak_source": "ps-sampled"
+  }
+ },
+ "positions": [
+  {
+   "id": "e2e-1146",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.02746204216964543,
+     "answer_s": 0.3087739171460271,
+     "best_s": 0.30877454206347466,
+     "move": "f4e5",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1349",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.03050487511791289,
+     "answer_s": 0.8025708750355989,
+     "best_s": 0.8025757919531316,
+     "move": "c5c4",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0566",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.04594829096458852,
+     "answer_s": 0.5550135828088969,
+     "best_s": 0.5550143329892308,
+     "move": "e2e3",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1786",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.03882354195229709,
+     "answer_s": 0.5272095419932157,
+     "best_s": 0.5272297919727862,
+     "move": "g1f3",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1113",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.0463014158885926,
+     "answer_s": 0.315226832870394,
+     "best_s": 0.3152290410362184,
+     "move": "b5b6",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1150",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.04374387487769127,
+     "answer_s": 0.42621616600081325,
+     "best_s": 0.4262172079179436,
+     "move": "f3e3",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0557",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.029303916031494737,
+     "answer_s": 0.4613058331888169,
+     "best_s": 0.461315083084628,
+     "move": "f1d3",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1834",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.04557791585102677,
+     "answer_s": 0.4430080410093069,
+     "best_s": 0.443012457806617,
+     "move": "e5f7",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0798",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.036357583943754435,
+     "answer_s": 0.41260074987076223,
+     "best_s": 0.41260154196061194,
+     "move": "c1c6",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0693",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.03413662500679493,
+     "answer_s": 0.3544264589436352,
+     "best_s": 0.35442704195156693,
+     "move": "e8g8",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1807",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.031490332912653685,
+     "answer_s": 0.35931645799428225,
+     "best_s": 0.3593171660322696,
+     "move": "d2g2",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0640",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.028630541870370507,
+     "answer_s": 0.5615393330808729,
+     "best_s": 0.5615407079458237,
+     "move": "c1d1",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0764",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.03612387483008206,
+     "answer_s": 0.9022976248525083,
+     "best_s": 0.9022984998300672,
+     "move": "g8f6",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0474",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.03916629194281995,
+     "answer_s": 0.4581852499395609,
+     "best_s": 0.45818591699935496,
+     "move": "c2b1",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0604",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.039853000082075596,
+     "answer_s": 0.32983199995942414,
+     "best_s": 0.3298326248768717,
+     "move": "d6e5",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1141",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.029268084093928337,
+     "answer_s": 0.2858148750383407,
+     "best_s": 0.2858155001886189,
+     "move": "c1f4",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0077",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.02589229214936495,
+     "answer_s": 0.2429237081669271,
+     "best_s": 0.24292416707612574,
+     "move": "g3g2",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1374",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.027769834036007524,
+     "answer_s": 0.48981404211372137,
+     "best_s": 0.4898145841434598,
+     "move": "h1e1",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1219",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.027148749912157655,
+     "answer_s": 0.37948308303020895,
+     "best_s": 0.37948362505994737,
+     "move": "g4f3",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1314",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.04153283406049013,
+     "answer_s": 0.33016479201614857,
+     "best_s": 0.3303052498959005,
+     "move": "d4e6",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1568",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.027189917163923383,
+     "answer_s": 0.6053989590145648,
+     "best_s": 0.6053995420224965,
+     "move": "c1g5",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1161",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.03034416609443724,
+     "answer_s": 0.41733945813030005,
+     "best_s": 0.4173400830477476,
+     "move": "g7g6",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0852",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.027079124934971333,
+     "answer_s": 0.284455707995221,
+     "best_s": 0.2844566248822957,
+     "move": "e7d6",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1805",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.030444083968177438,
+     "answer_s": 0.4041155418381095,
+     "best_s": 0.4041192498989403,
+     "move": "a1b1",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0581",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.04677041689865291,
+     "answer_s": 0.31356529192999005,
+     "best_s": 0.31356608285568655,
+     "move": "h2h3",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1238",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.031469292007386684,
+     "answer_s": 1.1991079999133945,
+     "best_s": 1.1992181669920683,
+     "move": "f5e4",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0896",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.056211791932582855,
+     "answer_s": 0.350600624922663,
+     "best_s": 0.35060579190030694,
+     "move": "b1c3",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0057",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.030906292144209146,
+     "answer_s": 0.3280364170204848,
+     "best_s": 0.3280372079461813,
+     "move": "e7e6",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0461",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.027602875139564276,
+     "answer_s": 0.1398272500373423,
+     "best_s": 0.13982787495478988,
+     "move": "g1h2",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0358",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.025233166990801692,
+     "answer_s": 0.2579358338844031,
+     "best_s": 0.2579365000128746,
+     "move": "a6b5",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0624",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.026030458975583315,
+     "answer_s": 0.2622158338781446,
+     "best_s": 0.26221912493929267,
+     "move": "d7d6",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0193",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.025513916974887252,
+     "answer_s": 0.19599854201078415,
+     "best_s": 0.19599899998866022,
+     "move": "c3b3",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0864",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.028651958098635077,
+     "answer_s": 0.22352279094047844,
+     "best_s": 0.22352354088798165,
+     "move": "f7g6",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1804",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.026101708877831697,
+     "answer_s": 0.3664363748393953,
+     "best_s": 0.36643687495961785,
+     "move": "f7f6",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0036",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.02602987503632903,
+     "answer_s": 0.19913879199884832,
+     "best_s": 0.19913933286443353,
+     "move": "c3c4",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1277",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.028482332825660706,
+     "answer_s": 0.3613729579374194,
+     "best_s": 0.3613792499527335,
+     "move": "f3e5",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1937",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.027820250019431114,
+     "answer_s": 0.2842779578641057,
+     "best_s": 0.284278417006135,
+     "move": "e5e4",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0230",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.02687979186885059,
+     "answer_s": 0.1710536670871079,
+     "best_s": 0.17105824989266694,
+     "move": "h4h3",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0158",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.028598458971828222,
+     "answer_s": 0.4115337918046862,
+     "best_s": 0.4115343748126179,
+     "move": "e8g8",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0836",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.046415082877501845,
+     "answer_s": 0.39641775004565716,
+     "best_s": 0.3964185828808695,
+     "move": "b5c6",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1714",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.03265920793637633,
+     "answer_s": 0.318638457916677,
+     "best_s": 0.3186389999464154,
+     "move": "f7e6",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0612",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.04651833395473659,
+     "answer_s": 0.37413383391685784,
+     "best_s": 0.37413874990306795,
+     "move": "a8b8",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1481",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.028484957991167903,
+     "answer_s": 0.33159991609863937,
+     "best_s": 0.33160054101608694,
+     "move": "e1g1",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0195",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.027116707991808653,
+     "answer_s": 0.32784358295612037,
+     "best_s": 0.32784766610711813,
+     "move": "e6d5",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0739",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.026349416002631187,
+     "answer_s": 0.4047860000282526,
+     "best_s": 0.40478670806623995,
+     "move": "c7c5",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1163",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.042832667008042336,
+     "answer_s": 0.3820687090046704,
+     "best_s": 0.38206937490031123,
+     "move": "g1f3",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1418",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.02684679115191102,
+     "answer_s": 0.31495558307506144,
+     "best_s": 0.3149605831131339,
+     "move": "f8e7",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1965",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.027222250122576952,
+     "answer_s": 0.4011691671330482,
+     "best_s": 0.4011739999987185,
+     "move": "c2e4",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0835",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.02890733303502202,
+     "answer_s": 0.3429647081065923,
+     "best_s": 0.34296991606242955,
+     "move": "d1f3",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1319",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.026918624993413687,
+     "answer_s": 0.15915687498636544,
+     "best_s": 0.15916083380579948,
+     "move": "f7g7",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0800",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.027351458091288805,
+     "answer_s": 0.3647094580810517,
+     "best_s": 0.3647100829984993,
+     "move": "a8h8",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1188",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.027304833056405187,
+     "answer_s": 0.3804775830358267,
+     "best_s": 0.3804781672079116,
+     "move": "f4g3",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1780",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.044601666973903775,
+     "answer_s": 0.31690049986355007,
+     "best_s": 0.3169014169834554,
+     "move": "e6h6",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0623",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.02711374987848103,
+     "answer_s": 0.4305168748833239,
+     "best_s": 0.4305173750035465,
+     "move": "e4f5",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1413",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.02839437499642372,
+     "answer_s": 0.29983833408914506,
+     "best_s": 0.2998390840366483,
+     "move": "g1f3",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1710",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.02982270810753107,
+     "answer_s": 0.7316341660916805,
+     "best_s": 0.7316423750016838,
+     "move": "h2g3",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1973",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.028776999795809388,
+     "answer_s": 0.36420466587878764,
+     "best_s": 0.3642053329385817,
+     "move": "a6b5",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0214",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.03238604194484651,
+     "answer_s": 0.2918820839840919,
+     "best_s": 0.2918827091343701,
+     "move": "d5e4",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1488",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.030203582951799035,
+     "answer_s": 0.2908673328347504,
+     "best_s": 0.290867832954973,
+     "move": "c2c3",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1407",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.02685549994930625,
+     "answer_s": 0.43804945796728134,
+     "best_s": 0.43805008311755955,
+     "move": "g2g3",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1341",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.02811720804311335,
+     "answer_s": 0.4258647500537336,
+     "best_s": 0.4258653330616653,
+     "move": "c8e6",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0430",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.032995790941640735,
+     "answer_s": 0.09937245794571936,
+     "best_s": 0.09937291592359543,
+     "move": "f8e7",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1797",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.03444520919583738,
+     "answer_s": 0.2914335001260042,
+     "best_s": 0.2914341250434518,
+     "move": "f3g5",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1283",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.03411562484689057,
+     "answer_s": 0.3336229999549687,
+     "best_s": 0.3336234998423606,
+     "move": "f1b5",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0741",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.02772070886567235,
+     "answer_s": 0.35164070897735655,
+     "best_s": 0.35164141678251326,
+     "move": "g5c1",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0058",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.032963958801701665,
+     "answer_s": 0.681754874996841,
+     "best_s": 0.6818568338640034,
+     "move": "c3d4",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1803",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.03409291687421501,
+     "answer_s": 0.49086216697469354,
+     "best_s": 0.49086300004273653,
+     "move": "c8e6",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1794",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.050324292154982686,
+     "answer_s": 0.33067383407615125,
+     "best_s": 0.3306782920844853,
+     "move": "f1e2",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0501",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.03555100015364587,
+     "answer_s": 0.5118419581558555,
+     "best_s": 0.5118424580432475,
+     "move": "g6e4",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1148",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.02902916702441871,
+     "answer_s": 0.4489167919382453,
+     "best_s": 0.44904450001195073,
+     "move": "f8d6",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1026",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.041276416974142194,
+     "answer_s": 0.38018470793031156,
+     "best_s": 0.38018537499010563,
+     "move": "b3b4",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1994",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.030492709018290043,
+     "answer_s": 0.4156839170027524,
+     "best_s": 0.4156894169282168,
+     "move": "d5e4",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0455",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.03334362502209842,
+     "answer_s": 0.49329274985939264,
+     "best_s": 0.49329329188913107,
+     "move": "h7h6",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0068",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.02866437495686114,
+     "answer_s": 0.3848508750088513,
+     "best_s": 0.3848515839781612,
+     "move": "g4e5",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0776",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.030218583066016436,
+     "answer_s": 0.28869337495416403,
+     "best_s": 0.2886940829921514,
+     "move": "b2b3",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0283",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.0320246668998152,
+     "answer_s": 0.34034587489441037,
+     "best_s": 0.3403465000446886,
+     "move": "d7e5",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0562",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.028749790973961353,
+     "answer_s": 0.32790129096247256,
+     "best_s": 0.32790187490172684,
+     "move": "d3d4",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1846",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.043797792168334126,
+     "answer_s": 0.38514862512238324,
+     "best_s": 0.38514912500977516,
+     "move": "f5e6",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0781",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.026346125174313784,
+     "answer_s": 0.4478201661258936,
+     "best_s": 0.44782483321614563,
+     "move": "e8g8",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1496",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.0285798751283437,
+     "answer_s": 0.3745500841178,
+     "best_s": 0.37455095909535885,
+     "move": "f8e8",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0732",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.029346999945119023,
+     "answer_s": 0.3521746250335127,
+     "best_s": 0.3521752080414444,
+     "move": "f2e3",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0740",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.03093837504275143,
+     "answer_s": 0.3818294999655336,
+     "best_s": 0.3818302499130368,
+     "move": "d2d4",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1209",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.035111584002152085,
+     "answer_s": 0.3689054590649903,
+     "best_s": 0.3689076250884682,
+     "move": "a5a4",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1951",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.031360041815787554,
+     "answer_s": 0.3968315420206636,
+     "best_s": 0.39683220791630447,
+     "move": "f2g4",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0181",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.031813584035262465,
+     "answer_s": 0.5175927090458572,
+     "best_s": 0.5175934589933604,
+     "move": "c1g5",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0131",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.031314375111833215,
+     "answer_s": 0.3665609161835164,
+     "best_s": 0.36656179116107523,
+     "move": "d8d7",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1551",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.03115779091604054,
+     "answer_s": 0.46056545805186033,
+     "best_s": 0.4605660829693079,
+     "move": "h2h3",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0558",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.03266512509435415,
+     "answer_s": 0.43859425000846386,
+     "best_s": 0.4385950001887977,
+     "move": "c1e3",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0275",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.03226845897734165,
+     "answer_s": 0.35246637486852705,
+     "best_s": 0.35246700001880527,
+     "move": "e1b1",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0709",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.028723791940137744,
+     "answer_s": 0.43813625001348555,
+     "best_s": 0.4381368749309331,
+     "move": "b1c3",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0893",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.031396042089909315,
+     "answer_s": 0.370332500198856,
+     "best_s": 0.3703332080040127,
+     "move": "g4f3",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0022",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.03187599987722933,
+     "answer_s": 0.31719320896081626,
+     "best_s": 0.3171939169988036,
+     "move": "f3e4",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0588",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.03355029202066362,
+     "answer_s": 0.5720420419238508,
+     "best_s": 0.572042791871354,
+     "move": "e7e6",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0207",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.03586108307354152,
+     "answer_s": 0.3805652081500739,
+     "best_s": 0.38056583306752145,
+     "move": "g1f3",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1078",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.031719249906018376,
+     "answer_s": 0.2620509169064462,
+     "best_s": 0.2620516668539494,
+     "move": "f4g4",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1405",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.03367837518453598,
+     "answer_s": 0.5570976249873638,
+     "best_s": 0.5570986671373248,
+     "move": "d6e5",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-0816",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.03723970800638199,
+     "answer_s": 0.41643241699784994,
+     "best_s": 0.41643341700546443,
+     "move": "c2c4",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1601",
+   "phase": "endgame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.031020082999020815,
+     "answer_s": 0.36304266611114144,
+     "best_s": 0.36304337508045137,
+     "move": "b4c3",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1681",
+   "phase": "middlegame",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.029952833894640207,
+     "answer_s": 0.4330264169257134,
+     "best_s": 0.43302729190327227,
+     "move": "d7e5",
+     "device": "metal"
+    }
+   }
+  },
+  {
+   "id": "e2e-1543",
+   "phase": "opening",
+   "order": [
+    "rust"
+   ],
+   "results": {
+    "rust": {
+     "first_s": 0.0304922501090914,
+     "answer_s": 0.3331490829586983,
+     "best_s": 0.3331497919280082,
+     "move": "c8b7",
+     "device": "metal"
+    }
+   }
+  }
+ ],
+ "error": null,
+ "summary": {
+  "stats": {
+   "rust": {
+    "first_s": {
+     "n": 100,
+     "median": 0.030498792068101466,
+     "p90": 0.04374387487769127,
+     "max": 0.056211791932582855
+    },
+    "answer_s": {
+     "n": 100,
+     "median": 0.36961897963192314,
+     "p90": 0.5272095419932157,
+     "max": 1.1991079999133945
+    },
+    "best_s": {
+     "n": 100,
+     "median": 0.36962041654624045,
+     "p90": 0.5272297919727862,
+     "max": 1.1992181669920683
+    }
+   }
+  },
+  "same_move_rate": null
+ }
+}
