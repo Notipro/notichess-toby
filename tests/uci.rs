@@ -908,6 +908,87 @@ fn human_lines_follow_each_move_with_the_likely_replies() {
     }
 }
 
+/// The Full display's blocks of `got`, from `toby begin` to `toby end`.
+fn toby_blocks(got: &[String]) -> Vec<&[String]> {
+    let mut out = Vec::new();
+    let mut start = None;
+    for (i, l) in got.iter().enumerate() {
+        if l.starts_with("info string toby begin ") {
+            start = Some(i);
+        } else if l.starts_with("info string toby end ") {
+            if let Some(s) = start.take() {
+                out.push(&got[s..=i]);
+            }
+        }
+    }
+    out
+}
+
+/// NotiChess's Analysis reads Full blocks only, drops a line without `wdl`
+/// and takes its bar from `toby position wdl`: a block sent again as a line
+/// grows is the block before it, line for line, its pvs longer.
+#[test]
+fn growing_lines_keep_the_full_block_of_the_analysis() {
+    let Some(mut s) = real_session() else { return };
+    for o in [
+        "setoption name Display value Full",
+        "setoption name Provisional Lines value false",
+        "setoption name UCI_ShowWDL value true",
+        "setoption name MultiPV value 4",
+        "setoption name Deepening value false",
+        "setoption name White Rating value 2000",
+        "setoption name Black Rating value 2000",
+        "setoption name Human Lines value true",
+    ] {
+        s.send(o);
+    }
+    s.send("isready");
+    s.until_prefix("readyok");
+    s.send("position startpos moves e2e4");
+    s.send("go infinite");
+    let mut got =
+        s.until(|l| (l.starts_with("info depth") && pv(l).len() >= 4) || l.starts_with("bestmove"));
+    s.send("stop");
+    got.extend(s.until_prefix("bestmove"));
+    let finals: Vec<&[String]> = toby_blocks(&got)
+        .into_iter()
+        .filter(|b| b[0].contains(" stage 3 final 1 "))
+        .collect();
+    // The search's block, then at least two rounds of growth.
+    assert!(finals.len() >= 3, "{got:#?}");
+    let moves = |b: &[String]| {
+        b.iter()
+            .filter(|l| l.starts_with("info string toby move "))
+            .count()
+    };
+    let depths = |b: &[String]| b.iter().filter(|l| l.starts_with("info depth")).count();
+    for b in &finals {
+        assert!(moves(b) > 0 && moves(b) == depths(b), "{b:#?}");
+        assert!(
+            b.iter()
+                .any(|l| l.starts_with("info string toby position wdl ")),
+            "{b:#?}"
+        );
+    }
+    for w in finals.windows(2) {
+        let (before, after) = (w[0], w[1]);
+        assert_eq!(before.len(), after.len(), "{before:#?} then {after:#?}");
+        for (a, b) in before.iter().zip(after) {
+            if a.starts_with("info depth") {
+                // Same line, score and wdl; only the time and the pv move on.
+                let head = |l: &str| l.split_once(" nodes ").map(|(h, _)| h.to_string());
+                assert_eq!(head(a), head(b), "{a} then {b}");
+                assert!(b.contains(" score cp ") && b.contains(" wdl "), "{b}");
+                assert!(pv(b).starts_with(&pv(a)), "{a} then {b}");
+            } else {
+                assert_eq!(a, b);
+            }
+        }
+    }
+    let last = finals.last().expect("a block");
+    assert!(last.iter().any(|l| pv(l).len() >= 4), "{last:#?}");
+}
+
 // ---------------------------------------------------------------------------
 // Parity with the reference
 // ---------------------------------------------------------------------------
