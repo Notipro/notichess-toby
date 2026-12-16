@@ -836,6 +836,7 @@ impl Job {
             );
         }
         let mut shown = Shown::default();
+        searcher.warm(&self.game, &self.stop);
         let provisional = self.provisional(searcher, &settings, &mut shown);
         match searcher.search(&self.game, &settings, &self.go, &self.stop) {
             Ok(Some(ans)) => self.answer(searcher, &settings, &mut shown, &ans),

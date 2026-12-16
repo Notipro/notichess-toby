@@ -1395,8 +1395,10 @@ type SpecShared = (Arc<Stockfish>, Arc<AtomicBool>);
 
 /// The body thread: encoding, B's body, the masked heads, B's top 3, the
 /// speculative pass 2 on the second engine and the third one's update.
+#[allow(clippy::too_many_arguments)]
 fn body_pass(
     net: &Net,
+    last: &LastBody,
     game: &Game,
     ctx: &Context,
     job: &SfJob,
@@ -1409,7 +1411,7 @@ fn body_pass(
     let t_encode = secs(te);
     let tb = Instant::now();
     let extra = ctx.inputs();
-    let tokens = net.body(&enc.planes, &extra, 1)?;
+    let tokens = root_body(net, last, &enc.planes, &extra)?;
     let t_body = secs(tb);
     let (fr, summ) = value_features(enc.uci.len(), None, ctx.elo, &extra[..N_RATING]);
     let (masked_logp, _) = heads(net, &tokens, 0, &enc.entries, &fr, &summ)?;
@@ -1427,7 +1429,7 @@ fn body_pass(
     ];
     Ok(Body {
         enc: Arc::new(enc),
-        tokens: Arc::new(tokens),
+        tokens,
         masked_logp,
         guess,
         spec,
@@ -1683,9 +1685,61 @@ pub struct Searcher {
     dump: Option<PathBuf>,
     /// The child batches' threads on the processor (`child_threads`).
     child_threads: usize,
+    /// EXPERIMENT: the last root's body, by its exact inputs.
+    last_body: LastBody,
+    /// EXPERIMENT: a pass 1 started before the search (`warm`).
+    warm: Mutex<Option<Warm>>,
+}
+
+/// The inputs (planes, context) of a body pass and its output.
+type LastBody = Arc<Mutex<Option<(Vec<f32>, Vec<f32>, Arc<Tokens>)>>>;
+
+/// A pass 1 running for a position.
+struct Warm {
+    fen: String,
+    history: Vec<String>,
+    result: Receiver<Result<Option<Values>, StockfishError>>,
+}
+
+/// The root's body: the last one when its inputs are the same.
+fn root_body(net: &Net, last: &LastBody, planes: &[f32], extra: &[f32]) -> Result<Arc<Tokens>, NetError> {
+    if let Ok(l) = last.lock() {
+        if let Some((p, e, t)) = &*l {
+            if p == planes && e == extra {
+                return Ok(Arc::clone(t));
+            }
+        }
+    }
+    let t = Arc::new(net.body(planes, extra, 1)?);
+    if let Ok(mut l) = last.lock() {
+        *l = Some((planes.to_vec(), extra.to_vec(), Arc::clone(&t)));
+    }
+    Ok(t)
 }
 
 impl Searcher {
+    /// EXPERIMENT: starts pass 1 of `game` now, for the search that follows.
+    pub fn warm(&self, game: &Game, stop: &Arc<AtomicBool>) {
+        let Some(eng) = self.engines.as_ref().filter(|e| e.pool.len() > 1) else {
+            return;
+        };
+        let job = SfJob::new(game, stop);
+        let legal: Vec<String> = game.position().legal_moves().iter().map(|m| m.uci()).collect();
+        if legal.is_empty() {
+            return;
+        }
+        let (fen, history) = (job.fen.clone(), job.history.clone());
+        let (pool, stop) = (eng.pool.clone(), Arc::clone(stop));
+        let nodes = xp("TOBYX_P1").map_or(PASS1_NODES, |n| n as u64);
+        let (tx, result) = mpsc::channel();
+        let run = thread::Builder::new().name("toby2-warm".to_string()).spawn(move || {
+            let _ = tx.send(split_pass1(&pool, &job, &legal, nodes, &stop));
+        });
+        if let (Ok(_), Ok(mut w)) = (run, self.warm.lock()) {
+            *w = Some(Warm { fen, history, result });
+        }
+    }
+
     /// `engines` None: no Stockfish, B answers alone with its value inputs
     /// masked (the reference says so). `label`: the keys and values the path
     /// line starts with (`network`, `sha256`, `source_model`, `runtime`,
@@ -1701,6 +1755,8 @@ impl Searcher {
             label,
             dump: dump::path_from_env(),
             child_threads,
+            last_body: LastBody::default(),
+            warm: Mutex::new(None),
         }
     }
 
@@ -1817,7 +1873,7 @@ impl Searcher {
         let t0 = Instant::now();
         let enc = encode(&self.net, game)?;
         let extra = ctx.inputs();
-        let tokens = self.net.body(&enc.planes, &extra, 1)?;
+        let tokens = root_body(&self.net, &self.last_body, &enc.planes, &extra)?;
         let t_body = secs(t0);
         let (fr, summ) = value_features(enc.uci.len(), None, ctx.elo, &extra[..N_RATING]);
         let (logp, wdl) = heads(&self.net, &tokens, 0, &enc.entries, &fr, &summ)?;
@@ -1931,6 +1987,7 @@ impl Searcher {
                 job.clone(),
                 spec3.clone(),
             );
+            let last = Arc::clone(&self.last_body);
             let early = xp("TOBYX_EARLY").filter(|_| children);
             let threads = self.child_threads;
             let spec: Option<SpecShared> = eng
@@ -1941,7 +1998,7 @@ impl Searcher {
             thread::Builder::new()
                 .name("toby2-body".to_string())
                 .spawn(move || {
-                    let mut b = body_pass(&net, &game, &ctx, &job, spec.as_ref(), s3.as_ref(), t0)?;
+                    let mut b = body_pass(&net, &last, &game, &ctx, &job, spec.as_ref(), s3.as_ref(), t0)?;
                     if let Some(mass) = early {
                         let moves = child_set_to(&b.enc.uci, &b.masked_logp, &[], mass);
                         b.early = spawn_children(
@@ -1969,7 +2026,11 @@ impl Searcher {
                 .map(|m| m.uci())
                 .collect();
             let nodes = xp("TOBYX_P1").map_or(PASS1_NODES, |n| n as u64);
-            shared = split_pass1(&eng.pool, &job, &legal, nodes, stop)?;
+            let warm = self.warm.lock().ok().and_then(|mut w| w.take());
+            shared = match warm.filter(|w| w.fen == job.fen && w.history == job.history) {
+                Some(w) => w.result.recv().unwrap_or(Ok(None))?,
+                None => split_pass1(&eng.pool, &job, &legal, nodes, stop)?,
+            };
         }
         let pass1 = match shared {
             Some(v) => Ok(Some(v)),

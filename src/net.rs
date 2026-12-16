@@ -787,8 +787,36 @@ fn prepare_graph(
     if half_body() && path.file_name().is_some_and(|f| f == BODY_FILE) {
         use tract_onnx::tract_core::floats::FloatPrecisionTranslator;
         use tract_onnx::tract_core::transform::ModelTransform;
-        FloatPrecisionTranslator::new(DatumType::F32, DatumType::F16).transform(&mut typed)?;
+        // 2: the operations that lose the most in half precision stay in f32.
+        let careful = std::env::var("TOBYX_F16").is_ok_and(|v| v == "2");
+        FloatPrecisionTranslator::with_filter(DatumType::F32, DatumType::F16, move |n| {
+            let name = n.op.name().to_lowercase();
+            !(careful
+                && ["softmax", "reduce", "square", "rsqrt", "sqrt", "recip", "div", "pow", "exp", "ln", "tanh"]
+                    .iter()
+                    .any(|w| name.contains(w)))
+        })
+        .transform(&mut typed)?;
         typed = typed.into_decluttered()?;
+    }
+    #[cfg(feature = "metal")]
+    if let Ok(kind) = std::env::var("TOBYX_GEMM") {
+        use tract_metal::MetalGemmImplKind as K;
+        use tract_onnx::tract_core::transform::ModelTransform;
+        let gemm_impl = match kind.as_str() {
+            "mlx" => Some(K::Mlx),
+            "mfa" => Some(K::Mfa),
+            "mpp" => Some(K::Mpp),
+            _ => Some(K::Ggml),
+        };
+        if std::env::var_os("TOBYX_OPS").is_some() {
+            let mut names = std::collections::BTreeMap::new();
+            for n in typed.nodes() {
+                *names.entry(n.op.name().to_string()).or_insert(0) += 1;
+            }
+            eprintln!("{names:?}");
+        }
+        tract_metal::MetalTransform { gemm_impl }.transform(&mut typed)?;
     }
     runtime.prepare_with_options(typed, options)
 }

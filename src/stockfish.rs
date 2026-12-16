@@ -412,7 +412,12 @@ impl Protocol {
         self.set_option(
             &mut out,
             "Hash",
-            OptValue::Int(i64::from(HASH_MB_PER_THREAD * t)),
+            OptValue::Int(
+                std::env::var("TOBYX_HASH")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(i64::from(HASH_MB_PER_THREAD * t)),
+            ),
         )?;
         Ok(out)
     }
