@@ -4,6 +4,7 @@
 //! reference's `uci_<display>.jsonl` (needs `TOBY_MODELS` and `STOCKFISH`,
 //! skipped with a message without them, unless `TOBY_REQUIRE_MODEL=1`).
 
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -11,6 +12,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use notichess_toby::board::Game;
 use serde_json::Value;
 
 const WAIT: Duration = Duration::from_secs(120);
@@ -104,6 +106,24 @@ impl Session {
 
     fn until_prefix(&self, prefix: &str) -> Vec<String> {
         self.until(|l| l.starts_with(prefix))
+    }
+
+    /// `until`, its panic at `WAIT` naming `what` with the last lines only.
+    fn until_said(&self, what: &str, done: impl Fn(&str) -> bool) -> Vec<String> {
+        let end = Instant::now() + WAIT;
+        let mut got = Vec::new();
+        while let Ok(l) = self
+            .lines
+            .recv_timeout(end.saturating_duration_since(Instant::now()))
+        {
+            let stop = done(&l);
+            got.push(l);
+            if stop {
+                return got;
+            }
+        }
+        let last = &got[got.len().saturating_sub(12)..];
+        panic!("no {what} within {WAIT:?}, last lines: {last:#?}")
     }
 
     /// Closes stdin and returns what was left; the process must end.
@@ -210,6 +230,7 @@ fn handshake_lists_the_options_and_ends_with_uciok() {
         "Move Evaluations type combo default Toby 2 var Toby 2 var Off",
         "Position Evaluation type combo default Toby 2 var Toby 2 var Network",
         "Human Blunder Check type check default true",
+        "Human Lines type check default false",
         "Base Time type spin default 0 min 0 max 36000",
         "Increment type spin default -1 min -1 max 600",
         "WeightsFile type string",
@@ -791,6 +812,185 @@ fn a_network_with_another_fingerprint_is_refused() {
     );
     assert!(!said.contains("modèle"), "{said}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The moves of an `info depth` line's pv.
+fn pv(line: &str) -> Vec<&str> {
+    line.split_once(" pv ")
+        .map_or_else(Vec::new, |(_, pv)| pv.split_whitespace().collect())
+}
+
+/// `HUMAN_LINE_MOVES` of src/uci.rs: the longest line, its first move included.
+const HUMAN_LINE_MOVES: usize = 10;
+/// Longest wait from `stop` to `bestmove` while the lines grow: one round,
+/// on a loaded runner.
+const HUMAN_LINES_STOP: Duration = Duration::from_secs(10);
+/// `HUMAN_LINES_DONE` of src/uci.rs.
+const HUMAN_LINES_DONE: &str = "info string toby human lines done";
+
+/// Every pv of `infos` is legal from `root`.
+fn assert_legal_pvs(root: &str, infos: &[&String]) {
+    for l in infos {
+        let mut game = Game::from_position_command(root).expect("position");
+        for u in pv(l) {
+            assert!(
+                is_uci_move(u) && game.push_uci(u).is_ok(),
+                "{u} is not legal in {l}"
+            );
+        }
+    }
+}
+
+#[test]
+fn human_lines_follow_each_move_with_the_likely_replies() {
+    let Some(mut s) = real_session() else { return };
+    for o in [
+        // ChessBase lists by probability: line 1 is the move played.
+        "setoption name Display value ChessBase",
+        "setoption name White Rating value 2000",
+        "setoption name Black Rating value 2000",
+        "setoption name Human Lines value true",
+    ] {
+        s.send(o);
+    }
+    s.send("isready");
+    let ready = s.until_prefix("readyok");
+    assert!(
+        !ready.iter().any(|l| l.contains("unavailable")),
+        "{ready:#?}"
+    );
+    let root = "startpos moves e2e4";
+    s.send(&format!("position {root}"));
+    s.send("go infinite");
+    // The final block: each move, then its reply.
+    let mut got = s.until_said("pv of 2 moves", |l| {
+        (l.starts_with("info depth") && pv(l).len() >= 2) || l.starts_with("bestmove")
+    });
+    // Then, until stop, each line grows by network B's own move.
+    got.extend(s.until_said("pv of 4 moves", |l| {
+        (l.starts_with("info depth") && pv(l).len() >= 4) || l.starts_with("bestmove")
+    }));
+    assert!(!got.iter().any(|l| l.starts_with("bestmove")), "{got:#?}");
+    let t = Instant::now();
+    s.send("stop");
+    got.extend(s.until_prefix("bestmove"));
+    let waited = t.elapsed();
+    assert!(waited < HUMAN_LINES_STOP, "bestmove {waited:?} after stop");
+    let infos: Vec<&String> = got.iter().filter(|l| l.starts_with("info depth")).collect();
+    assert_legal_pvs(root, &infos);
+    let first = infos
+        .iter()
+        .rev()
+        .find(|l| l.contains(" multipv 1 "))
+        .expect("a line 1");
+    assert_eq!(pv(first).first().copied(), Some(bestmove(&got)), "{got:#?}");
+
+    // Without Deepening, a line only grows: up to its longest, then no more.
+    s.send("setoption name Deepening value false");
+    s.send("go infinite");
+    // Every round, up to the line saying that none comes after.
+    let mut got = s.until_said("end of the lines' growth", |l| {
+        l == HUMAN_LINES_DONE || l.starts_with("bestmove")
+    });
+    assert_eq!(got.last().map(String::as_str), Some(HUMAN_LINES_DONE));
+    s.send("stop");
+    got.extend(s.until_prefix("bestmove"));
+    let infos: Vec<&String> = got.iter().filter(|l| l.starts_with("info depth")).collect();
+    assert_legal_pvs(root, &infos);
+    assert!(
+        infos.iter().any(|l| pv(l).len() == HUMAN_LINE_MOVES),
+        "{got:#?}"
+    );
+    let mut last: HashMap<&str, Vec<&str>> = HashMap::new();
+    for l in &infos {
+        let line = pv(l);
+        assert!(line.len() <= HUMAN_LINE_MOVES, "{l}");
+        if let Some(before) = last.get(line[0]) {
+            assert!(line.starts_with(before), "{l} after {before:?}");
+        }
+        last.insert(line[0], line);
+    }
+}
+
+/// The Full display's blocks of `got`, from `toby begin` to `toby end`.
+fn toby_blocks(got: &[String]) -> Vec<&[String]> {
+    let mut out = Vec::new();
+    let mut start = None;
+    for (i, l) in got.iter().enumerate() {
+        if l.starts_with("info string toby begin ") {
+            start = Some(i);
+        } else if l.starts_with("info string toby end ") {
+            if let Some(s) = start.take() {
+                out.push(&got[s..=i]);
+            }
+        }
+    }
+    out
+}
+
+/// NotiChess's Analysis reads Full blocks only, drops a line without `wdl`
+/// and takes its bar from `toby position wdl`: a block sent again as a line
+/// grows is the block before it, line for line, its pvs longer.
+#[test]
+fn growing_lines_keep_the_full_block_of_the_analysis() {
+    let Some(mut s) = real_session() else { return };
+    for o in [
+        "setoption name Display value Full",
+        "setoption name Provisional Lines value false",
+        "setoption name UCI_ShowWDL value true",
+        "setoption name MultiPV value 4",
+        "setoption name Deepening value false",
+        "setoption name White Rating value 2000",
+        "setoption name Black Rating value 2000",
+        "setoption name Human Lines value true",
+    ] {
+        s.send(o);
+    }
+    s.send("isready");
+    s.until_prefix("readyok");
+    s.send("position startpos moves e2e4");
+    s.send("go infinite");
+    let mut got =
+        s.until(|l| (l.starts_with("info depth") && pv(l).len() >= 4) || l.starts_with("bestmove"));
+    s.send("stop");
+    got.extend(s.until_prefix("bestmove"));
+    let finals: Vec<&[String]> = toby_blocks(&got)
+        .into_iter()
+        .filter(|b| b[0].contains(" stage 3 final 1 "))
+        .collect();
+    // The search's block, then at least two rounds of growth.
+    assert!(finals.len() >= 3, "{got:#?}");
+    let moves = |b: &[String]| {
+        b.iter()
+            .filter(|l| l.starts_with("info string toby move "))
+            .count()
+    };
+    let depths = |b: &[String]| b.iter().filter(|l| l.starts_with("info depth")).count();
+    for b in &finals {
+        assert!(moves(b) > 0 && moves(b) == depths(b), "{b:#?}");
+        assert!(
+            b.iter()
+                .any(|l| l.starts_with("info string toby position wdl ")),
+            "{b:#?}"
+        );
+    }
+    for w in finals.windows(2) {
+        let (before, after) = (w[0], w[1]);
+        assert_eq!(before.len(), after.len(), "{before:#?} then {after:#?}");
+        for (a, b) in before.iter().zip(after) {
+            if a.starts_with("info depth") {
+                // Same line, score and wdl; only the time and the pv move on.
+                let head = |l: &str| l.split_once(" nodes ").map(|(h, _)| h.to_string());
+                assert_eq!(head(a), head(b), "{a} then {b}");
+                assert!(b.contains(" score cp ") && b.contains(" wdl "), "{b}");
+                assert!(pv(b).starts_with(&pv(a)), "{a} then {b}");
+            } else {
+                assert_eq!(a, b);
+            }
+        }
+    }
+    let last = finals.last().expect("a block");
+    assert!(last.iter().any(|l| pv(l).len() >= 4), "{last:#?}");
 }
 
 // ---------------------------------------------------------------------------

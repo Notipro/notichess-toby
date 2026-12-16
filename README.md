@@ -146,6 +146,7 @@ does not take, changes nothing.
 | `Network Threads` | spin | 0 (automatic) | 0 to 64 |
 | `Move Evaluations` | combo | Toby 2 | Toby 2, Off |
 | `Position Evaluation` | combo | Toby 2 | Toby 2, Network |
+| `Human Lines` | check | false | the port's own, see below |
 | `Human Blunder Check` | check | true | accepted, no effect |
 | `Base Time` | spin | 0 | 0 to 36000 (seconds) |
 | `Increment` | spin | -1 | -1 to 600 (seconds) |
@@ -166,6 +167,19 @@ so; an explicit `Metal` that fails is an error.
 `Network Threads`: at 0, network B runs on the cores left free by the engines,
 the usable cores minus 2 and at most 8 (never fewer than B's own threads: 2
 with 4 cores or more, else 1). A value above 0 is used as it is.
+
+`Human Lines` (this port's own option, off by default): each line's `pv` is a
+sequence of human moves, the move then the most probable reply, and so on. The
+final block gives each evaluated move with network B's reply; Deepening gives
+its deepened moves the reply it searched with values. In `go infinite`, until
+`stop`, each line then grows by network B's own move (value inputs masked),
+one move per round up to 10 moves or the end of the game, and each round is
+sent again as a block with the same evaluations; then
+`info string toby human lines done` says that no line can grow any more. A
+`stop` during a round waits for the end of that round (under a second in
+general). In a game with a clock, the replies are computed within the move's
+time budget. Off, the output and the computations are those of the Python
+engine.
 
 ### toby level
 

@@ -182,6 +182,8 @@ fn settings_of(case: &Value) -> Settings {
             PositionEval::Toby2
         },
         deepening: opt(case, "Deepening").is_none_or(|v| v.eq_ignore_ascii_case("true")),
+        // The port's own option: the reference has none.
+        human_lines: false,
     }
 }
 
@@ -779,6 +781,7 @@ fn stop_during_the_speculative_pass2_ends_the_search_at_once() {
         move_evals: false,
         position_eval: PositionEval::Network,
         deepening: false,
+        human_lines: false,
     };
     let go = Go::default();
     // Stockfish's top 2 among B's top 3: the candidates are B's top 3.
@@ -1268,6 +1271,7 @@ fn child_batches_run_on_the_child_threads() {
         move_evals: true,
         position_eval: PositionEval::Network,
         deepening: false,
+        human_lines: false,
     };
     let stop = Arc::new(AtomicBool::new(false));
     let answer = searcher
@@ -1286,10 +1290,163 @@ fn child_batches_run_on_the_child_threads() {
         c.computed_after
     );
     assert!(c.prefetched > 0, "no prefetch batch");
+    assert!(c.replies.is_empty(), "replies without Human Lines");
     assert_eq!(c.prefetch_threads, k, "the prefetch's batches");
     assert_eq!(c.after_threads, k, "the batches after the search");
     assert!(k == 1 || loaded.contains(&k), "no pool of {k} at load");
     assert_eq!(net.pools(), loaded, "a pool made during the search");
+}
+
+/// B on the reference's 2 threads and Stockfish, None (the test skipped)
+/// without them.
+fn real_searcher() -> Option<Searcher> {
+    let require = std::env::var("TOBY_REQUIRE_MODEL").as_deref() == Ok("1");
+    let (Some(models), Some(sf)) = (
+        std::env::var_os("TOBY_MODELS"),
+        std::env::var_os("STOCKFISH"),
+    ) else {
+        assert!(
+            !require,
+            "TOBY_REQUIRE_MODEL=1 but TOBY_MODELS or STOCKFISH is not set"
+        );
+        eprintln!("skipped: TOBY_MODELS or STOCKFISH not set");
+        return None;
+    };
+    let threads = search::network_threads(0);
+    let net = Arc::new(Net::load(Path::new(&models), Device::Cpu, threads).expect("network"));
+    let engines = Engines::launch(Path::new(&sf), threads).expect("Stockfish");
+    Some(Searcher::new(net, Some(engines), Vec::new()))
+}
+
+/// Human Lines on, children computed, no Deepening.
+fn human_lines_settings(white_rating: u32, black_rating: u32) -> Settings {
+    Settings {
+        white_rating,
+        black_rating,
+        source: RatingSource::Fide,
+        cadence: Cadence::Classical,
+        base: None,
+        increment: None,
+        move_evals: true,
+        position_eval: PositionEval::Toby2,
+        deepening: false,
+        human_lines: true,
+    }
+}
+
+/// `game` after `line`.
+fn played(game: &Game, line: &[&str]) -> Game {
+    let mut g = game.clone();
+    for u in line {
+        g.push_uci(u).expect("a legal move");
+    }
+    g
+}
+
+/// `got` is `alone`'s move, or ties it within `PROB_TOL` (the batches and
+/// the single pass differ in the last bits).
+fn same_move(got: &str, alone: &Answer, what: &str) {
+    let p = |u: &str| {
+        alone
+            .legal
+            .iter()
+            .zip(alone.probabilities())
+            .find(|(m, _)| *m == u)
+            .map_or(f64::NAN, |(_, p)| p)
+    };
+    let best = alone.best_move();
+    assert!(
+        got == best || (p(best) - p(got)).abs() < PROB_TOL,
+        "{what}: {got} ({}) against B alone's {best} ({})",
+        p(got),
+        p(best)
+    );
+}
+
+/// Human Lines, equal ratings and no clock (the child's context is then its
+/// own): each child's reply is network B's move there, value inputs masked.
+#[test]
+fn each_reply_is_network_b_alone_in_the_child() {
+    let Some(searcher) = real_searcher() else {
+        return;
+    };
+    let game = common::game_of(&serde_json::json!({"root_fen": "startpos", "moves": ["e2e4"]}));
+    let settings = human_lines_settings(1800, 1800);
+    let go = Go::default();
+    let stop = Arc::new(AtomicBool::new(false));
+    let answer = searcher
+        .search(&game, &settings, &go, &stop)
+        .expect("search")
+        .expect("an answer");
+    let c = answer.children.expect("the per-move W/D/L");
+    assert!(!c.replies.is_empty(), "no reply");
+    for (u, r) in &c.replies {
+        assert!(c.moves.contains(u), "{u} has a reply, not a W/D/L");
+        let alone = searcher
+            .network_alone(&played(&game, &[u.as_str()]), &settings, &go)
+            .expect("B alone");
+        same_move(r, &alone, u);
+    }
+}
+
+/// The lines' growth takes each mover's context from the root's, as the
+/// children do: after an odd number of moves the root's `child()` (clocks
+/// swapped, rating gap bounded from the root's side), after an even number
+/// the root's own, which is then `network_alone`'s.
+#[test]
+fn human_moves_take_each_movers_context_from_the_root() {
+    let Some(searcher) = real_searcher() else {
+        return;
+    };
+    // A gap far above `MAX_ELO_GAP` and clocks far apart: the contexts differ.
+    let settings = human_lines_settings(2800, 800);
+    let go = Go {
+        clock: Some((600.0, 20.0)),
+        ..Go::default()
+    };
+    // Positions where the level and the clock weigh on the human move.
+    let roots = [
+        "r1bq1rk1/pp2bppp/2n1pn2/3p4/2PP4/2N2N2/PP2BPPP/R2QKB1R w KQ - 0 9",
+        "2r2rk1/pp1bqppp/2n1pn2/3p4/3P4/P1NBPN2/1PQ2PPP/R4RK1 w - - 3 14",
+        "8/5pk1/6p1/3R4/5P2/6P1/r5KP/8 w - - 0 45",
+    ];
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut odd = Vec::new();
+    for fen in roots {
+        let game = common::game_of(&serde_json::json!({"root_fen": fen, "moves": []}));
+        let answer = searcher
+            .search(&game, &settings, &go, &stop)
+            .expect("search")
+            .expect("an answer");
+        let replies = answer.children.expect("the per-move W/D/L").replies;
+        assert!(!replies.is_empty(), "no reply in {fen}");
+        let firsts: Vec<Vec<String>> = replies.iter().map(|(u, _)| vec![u.clone()]).collect();
+        let got = searcher
+            .human_moves(&game, &settings, &go, &firsts)
+            .expect("human moves");
+        for ((u, r), m) in replies.iter().zip(&got) {
+            if m.as_deref() != Some(r.as_str()) {
+                odd.push(format!("{fen} {u}: {m:?} against the child's {r}"));
+            }
+        }
+        let seconds: Vec<Vec<String>> = replies
+            .iter()
+            .map(|(u, r)| vec![u.clone(), r.clone()])
+            .collect();
+        let got = searcher
+            .human_moves(&game, &settings, &go, &seconds)
+            .expect("human moves");
+        for (line, m) in seconds.iter().zip(&got) {
+            let moves: Vec<&str> = line.iter().map(String::as_str).collect();
+            let alone = searcher
+                .network_alone(&played(&game, &moves), &settings, &go)
+                .expect("B alone");
+            let what = format!("{fen} {}", line.join(" "));
+            same_move(m.as_deref().expect("a move"), &alone, &what);
+        }
+    }
+    // After one move, the children's context: their reply.
+    assert!(odd.is_empty(), "{odd:#?}");
 }
 
 fn env_number(k: &str) -> Option<usize> {
