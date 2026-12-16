@@ -703,11 +703,15 @@ pub fn v2_candidates(top: &[String], base: &Values) -> Vec<String> {
 /// probability is covered, at least `CHILD_MIN`, then each legal move of
 /// `extra` not in yet.
 pub fn child_set(legal: &[String], logp: &[f32], extra: &[&str]) -> Vec<String> {
+    child_set_to(legal, logp, extra, CHILD_MASS)
+}
+
+fn child_set_to(legal: &[String], logp: &[f32], extra: &[&str], mass: f64) -> Vec<String> {
     let lp: Vec<f64> = logp.iter().map(|&v| f64::from(v)).collect();
     let mut res: Vec<String> = Vec::new();
     let mut tot = 0.0;
     for i in descending(&lp) {
-        if tot >= CHILD_MASS && res.len() >= CHILD_MIN {
+        if tot >= mass && res.len() >= CHILD_MIN {
             break;
         }
         res.push(legal[i].clone());
@@ -1065,6 +1069,15 @@ pub struct Engines {
     pub main: Arc<Stockfish>,
     pub spec: Option<Arc<Stockfish>>,
     pub spec3: Option<Arc<Stockfish>>,
+    /// EXPERIMENT: the engines that share pass 1 (main and spec first); empty: off.
+    pub pool: Vec<Arc<Stockfish>>,
+    /// EXPERIMENT: the engine of pass 2, several threads.
+    pub wide: Option<Arc<Stockfish>>,
+}
+
+/// EXPERIMENT switches, read from the environment.
+pub fn xp(name: &str) -> Option<f64> {
+    std::env::var(name).ok().and_then(|v| v.trim().parse().ok())
 }
 
 impl Engines {
@@ -1083,7 +1096,31 @@ impl Engines {
         } else {
             None
         };
-        Ok(Engines { main, spec, spec3 })
+        let mut pool = Vec::new();
+        if let Some(k) = xp("TOBYX_SPLIT").filter(|&k| k > 1.0) {
+            pool.push(Arc::clone(&main));
+            pool.extend(spec.clone());
+            while pool.len() < k as usize {
+                match start() {
+                    Some(e) => pool.push(e),
+                    None => break,
+                }
+            }
+        }
+        let wide = xp("TOBYX_WIDE").filter(|&t| t > 0.0).and_then(|t| {
+            let options = LaunchOptions {
+                threads: t as u32,
+                cache: options.cache.clone(),
+            };
+            Stockfish::launch(path, &options).ok().map(Arc::new)
+        });
+        Ok(Engines {
+            main,
+            spec,
+            spec3,
+            pool,
+            wide,
+        })
     }
 }
 
@@ -1134,6 +1171,43 @@ impl SfJob {
             .ok()?;
         Some(Speculation { cancel, result })
     }
+}
+
+/// EXPERIMENT: pass 1 shared by `pool`: each engine searches its share of the
+/// legal moves with its share of the nodes. None: stopped, or a move without value.
+fn split_pass1(
+    pool: &[Arc<Stockfish>],
+    job: &SfJob,
+    legal: &[String],
+    nodes: u64,
+    stop: &AtomicBool,
+) -> Result<Option<Values>, StockfishError> {
+    let k = pool.len();
+    let parts: Vec<Vec<String>> = (0..k)
+        .map(|i| legal.iter().skip(i).step_by(k).cloned().collect())
+        .collect();
+    let got: Vec<Result<Option<Values>, StockfishError>> = thread::scope(|s| {
+        let runs: Vec<_> = pool
+            .iter()
+            .zip(&parts)
+            .filter(|(_, p)| !p.is_empty())
+            .map(|(e, p)| {
+                s.spawn(move || e.pass2(&job.position(), p, nodes * p.len() as u64 / legal.len() as u64, stop))
+            })
+            .collect();
+        runs.into_iter()
+            .map(|h| h.join().unwrap_or(Err(StockfishError::Poisoned)))
+            .collect()
+    });
+    let mut all = Values::new();
+    for g in got {
+        match g? {
+            Some(v) => all.extend(v),
+            None => return Ok(None),
+        }
+    }
+    all.sort_by_key(|(_, cp)| std::cmp::Reverse(*cp));
+    Ok((all.len() == legal.len()).then_some(all))
 }
 
 /// How often a wait for a speculation reads `stop`.
@@ -1311,6 +1385,8 @@ struct Body {
     masked_logp: Vec<f32>,
     guess: Vec<String>,
     spec: Option<Speculation>,
+    /// EXPERIMENT: children computed from the masked distribution, before pass 1 ends.
+    early: Option<(PrefetchRun, Vec<String>)>,
     timings: Vec<(&'static str, f64)>,
 }
 
@@ -1355,6 +1431,7 @@ fn body_pass(
         masked_logp,
         guess,
         spec,
+        early: None,
         timings,
     })
 }
@@ -1377,6 +1454,7 @@ fn extension(
     spec3: Option<&Spec3Shared>,
     guess: &[String],
     cands: &[String],
+    nodes: u64,
 ) -> (Result<Pass2, StockfishError>, Vec<(&'static str, f64)>) {
     let mut tm = Vec::new();
     if cands.len() < MIN_PASS2 {
@@ -1393,7 +1471,7 @@ fn extension(
         }
     }
     if ext.is_none() {
-        match main.pass2(&job.position(), cands, PASS2_NODES, &job.stop) {
+        match main.pass2(&job.position(), cands, nodes, &job.stop) {
             Ok(v) => ext = v,
             Err(e) => return (Err(e), tm),
         }
@@ -1436,7 +1514,7 @@ impl Prefetch {
 }
 
 /// A search with values and its children's prefetch.
-type Valued = (Answer, Option<PrefetchRun>);
+type Valued = (Answer, Vec<PrefetchRun>);
 
 /// The children's prefetch on its thread. Dropping it stops the thread at its
 /// next batch: a search that ends without the children (stopped, failed)
@@ -1479,7 +1557,8 @@ fn children_wdl(
     let extra = ctx_child.inputs();
     let mut out = Vec::with_capacity(todo.len());
     let mut found = Vec::new();
-    for part in todo.chunks(CHILD_BATCH) {
+    let size = xp("TOBYX_BATCH").map_or(CHILD_BATCH, |n| n as usize).max(1);
+    for part in todo.chunks(size) {
         if halt() {
             return Err(SearchError::Stopped);
         }
@@ -1514,6 +1593,46 @@ fn children_wdl(
         replies: found,
         threads: net.on_threads(threads, current_executor_threads),
     })
+}
+
+/// EXPERIMENT: the W/D/L of `moves` on a thread of its own.
+fn spawn_children(
+    net: &Arc<Net>,
+    game: &Game,
+    ctx: &Context,
+    moves: Vec<String>,
+    replies: bool,
+    threads: usize,
+    stop: &Arc<AtomicBool>,
+) -> Option<PrefetchRun> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (net, game, ctx, stop, own) = (
+        Arc::clone(net),
+        game.clone(),
+        *ctx,
+        Arc::clone(stop),
+        Arc::clone(&cancel),
+    );
+    let (tx, result) = mpsc::channel();
+    thread::Builder::new()
+        .name("toby2-early".to_string())
+        .spawn(move || {
+            let t = Instant::now();
+            let halt = || stop.load(Ordering::SeqCst) || own.load(Ordering::SeqCst);
+            let p = match children_wdl(&net, &game, &moves, &ctx.child(), replies, threads, &halt) {
+                Ok(d) => Prefetch {
+                    got: d.wdl,
+                    replies: d.replies,
+                    error: None,
+                    seconds: secs(t),
+                    threads: d.threads,
+                },
+                Err(e) => Prefetch::none(Some(e.to_string())),
+            };
+            let _ = tx.send(p);
+        })
+        .ok()?;
+    Some(PrefetchRun { result, cancel })
 }
 
 /// A child's legal moves and their policy entries (Human Lines).
@@ -1732,7 +1851,7 @@ impl Searcher {
                 Some(r) => r,
                 None => return Ok(None),
             },
-            None => (self.masked(game, &ctx)?, None),
+            None => (self.masked(game, &ctx)?, Vec::new()),
         };
         if stop.load(Ordering::SeqCst) {
             return Ok(None);
@@ -1757,9 +1876,18 @@ impl Searcher {
         if children && ans.values.is_some() && !stop.load(Ordering::SeqCst) {
             let tk = Instant::now();
             // The prefetch reads `stop` between its batches: the wait ends with it.
-            let pre = Prefetch::wait(prefetch);
+            let mut pre = Prefetch::none(None);
+            for run in prefetch {
+                let p = Prefetch::wait(Some(run));
+                pre.got.extend(p.got);
+                pre.replies.extend(p.replies);
+                pre.error = pre.error.or(p.error);
+                pre.seconds = pre.seconds.max(p.seconds);
+                pre.threads = pre.threads.max(p.threads);
+            }
             ans.timings.push(("children_wait", secs(tk)));
             ans.timings.push(("children_prefetch", pre.seconds));
+            ans.timings.push(("n_children", pre.got.len() as f64 / 1000.0));
             match self.finish_children(game, &ans, &ctx, pre, replies, stop) {
                 Ok(c) => ans.children = Some(c),
                 Err(e) => ans.children_error = Some(e.to_string()),
@@ -1803,31 +1931,67 @@ impl Searcher {
                 job.clone(),
                 spec3.clone(),
             );
+            let early = xp("TOBYX_EARLY").filter(|_| children);
+            let threads = self.child_threads;
             let spec: Option<SpecShared> = eng
                 .spec
                 .as_ref()
+                .filter(|_| eng.wide.is_none())
                 .map(|e| (Arc::clone(e), Arc::clone(&spec_cancel)));
             thread::Builder::new()
                 .name("toby2-body".to_string())
-                .spawn(move || body_pass(&net, &game, &ctx, &job, spec.as_ref(), s3.as_ref(), t0))
+                .spawn(move || {
+                    let mut b = body_pass(&net, &game, &ctx, &job, spec.as_ref(), s3.as_ref(), t0)?;
+                    if let Some(mass) = early {
+                        let moves = child_set_to(&b.enc.uci, &b.masked_logp, &[], mass);
+                        b.early = spawn_children(
+                            &net,
+                            &game,
+                            &ctx,
+                            moves.clone(),
+                            replies,
+                            threads,
+                            &job.stop,
+                        )
+                        .map(|r| (r, moves));
+                    }
+                    Ok::<Body, SearchError>(b)
+                })
                 .map_err(|_| SearchError::Thread)?
         };
         let tp = Instant::now();
-        let pass1 = eng.main.pass1(
-            &job.position(),
-            n_legal,
-            PASS1_NODES,
-            stop,
-            &mut |_: u32, v: &Values| {
-                if let Some(s3) = &spec3 {
-                    spec3_update(s3, &job, None, Some(v));
-                }
-            },
-        );
+        let mut shared = None;
+        if eng.pool.len() > 1 {
+            let legal: Vec<String> = game
+                .position()
+                .legal_moves()
+                .iter()
+                .map(|m| m.uci())
+                .collect();
+            let nodes = xp("TOBYX_P1").map_or(PASS1_NODES, |n| n as u64);
+            shared = split_pass1(&eng.pool, &job, &legal, nodes, stop)?;
+        }
+        let pass1 = match shared {
+            Some(v) => Ok(Some(v)),
+            None => eng
+                .main
+                .pass1(
+                    &job.position(),
+                    n_legal,
+                    PASS1_NODES,
+                    stop,
+                    &mut |_: u32, v: &Values| {
+                        if let Some(s3) = &spec3 {
+                            spec3_update(s3, &job, None, Some(v));
+                        }
+                    },
+                )
+                .map(|r| r.map(|r| r.values)),
+        };
         let mut tm = vec![("sf_pass1", secs(tp))];
         let mut body = body.join().map_err(|_| SearchError::Thread)??;
         tm.append(&mut body.timings);
-        let Some(base) = pass1?.map(|r| r.values) else {
+        let Some(base) = pass1? else {
             return Ok(None);
         };
         let cands = v2_candidates(&body.guess, &base);
@@ -1837,8 +2001,9 @@ impl Searcher {
         }
         let t2 = Instant::now();
         let p2 = {
+            let nodes = xp("TOBYX_P2").map_or(PASS2_NODES, |n| n as u64);
             let (main, job, spec, s3, guess, c) = (
-                Arc::clone(&eng.main),
+                Arc::clone(eng.wide.as_ref().unwrap_or(&eng.main)),
                 job.clone(),
                 body.spec.take(),
                 spec3.clone(),
@@ -1847,14 +2012,16 @@ impl Searcher {
             );
             thread::Builder::new()
                 .name("toby2-pass2".to_string())
-                .spawn(move || extension(&main, &job, spec, s3.as_ref(), &guess, &c))
+                .spawn(move || extension(&main, &job, spec, s3.as_ref(), &guess, &c, nodes))
                 .map_err(|_| SearchError::Thread)?
         };
-        let prefetch = if children {
-            self.spawn_prefetch(game, &body, &base, ctx, replies, stop)
-        } else {
-            None
-        };
+        let mut prefetch = Vec::new();
+        if children {
+            let (run, done) = body.early.take().unzip();
+            prefetch.extend(run);
+            let done = done.unwrap_or_default();
+            prefetch.extend(self.spawn_prefetch(game, &body, &base, ctx, replies, stop, done));
+        }
         let (ext, mut tm2) = p2.join().map_err(|_| SearchError::Thread)?;
         tm.append(&mut tm2);
         tm.push(("sf_pass2_wait", secs(t2)));
@@ -1880,6 +2047,7 @@ impl Searcher {
         let (logp, wdl) = heads(&self.net, &body.tokens, 0, &body.enc.entries, &fr, &summ)?;
         tm.push(("heads", secs(th)));
         tm.push(("total", secs(t0)));
+        tm.push(("n_cands", cands.len() as f64 / 1000.0));
         let prior = std::mem::take(&mut body.masked_logp);
         let mut a = self.answer(game, ctx, body.enc.uci.clone(), (logp, prior, wdl), true);
         a.values = Some(values);
@@ -1902,6 +2070,7 @@ impl Searcher {
         ctx: &Context,
         replies: bool,
         stop: &Arc<AtomicBool>,
+        done: Vec<String>,
     ) -> Option<PrefetchRun> {
         let cancel = Arc::new(AtomicBool::new(false));
         let (net, game, enc, tokens, base, ctx, stop, own) = (
@@ -1926,7 +2095,8 @@ impl Searcher {
                     let (fr, summ) = value_features(v.len(), Some(&v), ctx.elo, &extra[..N_RATING]);
                     let (lp, _) = heads(&net, &tokens, 0, &enc.entries, &fr, &summ)?;
                     let extra_moves: Vec<&str> = best_valued(&base).into_iter().collect();
-                    let moves = child_set(&enc.uci, &lp, &extra_moves);
+                    let mut moves = child_set(&enc.uci, &lp, &extra_moves);
+                    moves.retain(|m| !done.contains(m));
                     let halt = || stop.load(Ordering::SeqCst) || own.load(Ordering::SeqCst);
                     children_wdl(&net, &game, &moves, &ctx.child(), replies, threads, &halt)
                 };

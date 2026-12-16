@@ -549,6 +549,8 @@ fn copy_engines(e: &Engines) -> Engines {
         main: Arc::clone(&e.main),
         spec: e.spec.clone(),
         spec3: e.spec3.clone(),
+        pool: e.pool.clone(),
+        wide: e.wide.clone(),
     }
 }
 

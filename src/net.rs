@@ -387,14 +387,22 @@ impl Net {
                 ),
             });
         };
-        let out = self.run_on(
-            &*self.body,
-            tvec![
-                tensor(&[batch, PLANES, 8, 8], planes)?,
-                tensor(&[batch, CONTEXT], extra)?,
-            ],
-            threads,
-        )?;
+        let mut planes = tensor(&[batch, PLANES, 8, 8], planes)?;
+        let mut extra = tensor(&[batch, CONTEXT], extra)?;
+        let half = half_body();
+        if half {
+            planes = to_half(planes)?;
+            extra = to_half(extra)?;
+        }
+        let mut out = self.run_on(&*self.body, tvec![planes, extra], threads)?;
+        if half {
+            out[0] = out[0]
+                .cast_to::<f32>()
+                .map(|c| c.into_owned().into_tvalue())
+                .map_err(|e| NetError::Run {
+                    reason: e.to_string(),
+                })?;
+        }
         let data = floats(&out, 0, out_len)?;
         Ok(Tokens {
             batch,
@@ -774,8 +782,28 @@ fn prepare_graph(
             .collect::<TractResult<TVec<TDim>>>()?;
         model = model.with_input_fact(ix, TypedFact::dt_shape(*dt, shape).into())?;
     }
-    let typed = model.into_typed()?.into_decluttered()?;
+    let mut typed = model.into_typed()?.into_decluttered()?;
+    // EXPERIMENT: the graph in half precision (body only).
+    if half_body() && path.file_name().is_some_and(|f| f == BODY_FILE) {
+        use tract_onnx::tract_core::floats::FloatPrecisionTranslator;
+        use tract_onnx::tract_core::transform::ModelTransform;
+        FloatPrecisionTranslator::new(DatumType::F32, DatumType::F16).transform(&mut typed)?;
+        typed = typed.into_decluttered()?;
+    }
     runtime.prepare_with_options(typed, options)
+}
+
+/// EXPERIMENT switch.
+fn half_body() -> bool {
+    std::env::var_os("TOBYX_F16").is_some()
+}
+
+fn to_half(t: TValue) -> Result<TValue, NetError> {
+    t.cast_to::<f16>()
+        .map(|c| c.into_owned().into_tvalue())
+        .map_err(|e| NetError::Input {
+            reason: e.to_string(),
+        })
 }
 
 pub(crate) fn tensor<T: Datum + Copy>(shape: &[usize], data: &[T]) -> Result<TValue, NetError> {
