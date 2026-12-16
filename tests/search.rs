@@ -1317,7 +1317,7 @@ fn fast_search_values_every_move_and_stays_close() {
         eprintln!("skipped: fewer than 4 cores");
         return;
     }
-    assert!(engines.fast.is_some(), "the engines of Fast Search");
+    assert!(engines.fast.is_some(), "the engine of Fast Search");
     let fast = Searcher::new(Arc::clone(reference.net()), Some(engines), Vec::new());
     let settings = Settings {
         white_rating: 1500,
@@ -1381,11 +1381,11 @@ fn fast_search_values_every_move_and_stays_close() {
     assert_eq!(next.values.expect("values").len(), next.legal.len());
 }
 
-/// Fast Search's engines die at their first search: the reference's passes of
-/// the main engine answer, with a value per move.
+/// Fast Search's engine dies in pass 2: the main engine's, the reference's,
+/// answers.
 #[cfg(unix)]
 #[test]
-fn fast_search_falls_back_to_the_reference_passes() {
+fn fast_search_falls_back_to_the_reference_pass2() {
     let Some(reference) = real_searcher() else {
         return;
     };
@@ -1436,10 +1436,10 @@ fn fast_search_falls_back_to_the_reference_passes() {
     }
 }
 
-/// `stop` during Fast Search's shared pass 1 ends the search at once.
+/// `stop` during Fast Search's pass 2 ends the search at once.
 #[cfg(unix)]
 #[test]
-fn stop_during_the_shared_pass1_ends_the_search_at_once() {
+fn stop_during_the_fast_pass2_ends_the_search_at_once() {
     let Some(reference) = real_searcher() else {
         return;
     };
@@ -1479,7 +1479,7 @@ fn stop_during_the_shared_pass1_ends_the_search_at_once() {
     });
     let t0 = Instant::now();
     while !started.exists() {
-        assert!(t0.elapsed() < Duration::from_secs(60), "no pass 1 started");
+        assert!(t0.elapsed() < Duration::from_secs(60), "pass 2 not started");
         std::thread::sleep(Duration::from_millis(10));
     }
     std::thread::sleep(Duration::from_millis(100));

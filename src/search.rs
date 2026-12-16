@@ -106,13 +106,12 @@ const MIN_PASS2: usize = 2;
 /// `child_set`: probability covered and least number of moves (`CHILD_MASS`, `CHILD_MIN`).
 pub const CHILD_MASS: f64 = 0.99;
 pub const CHILD_MIN: usize = 3;
-/// Fast Search: most engines of pass 1, and most threads of pass 2.
-pub const FAST_CORES: usize = 4;
-/// Fast Search: the nodes of each pass. More than the reference's in pass 2:
-/// several threads search less well than one for the same nodes.
-pub const FAST_PASS1_NODES: u64 = 100_000;
+/// Fast Search: most threads of its engine.
+pub const FAST_THREADS: usize = 4;
+/// Fast Search: the nodes of pass 2 (pass 1 keeps the reference's). More than
+/// the reference's: several threads search less well than one for the same nodes.
 pub const FAST_PASS2_NODES: u64 = 400_000;
-/// Fast Search: hash per engine, cleared before each search.
+/// Fast Search: its engine's hash, cleared before each search.
 const FAST_HASH_MB: u32 = 16;
 /// Fast Search: probability covered by the children started before pass 1 ends.
 const EARLY_MASS: f64 = 0.97;
@@ -1079,44 +1078,27 @@ pub struct Engines {
     pub main: Arc<Stockfish>,
     pub spec: Option<Arc<Stockfish>>,
     pub spec3: Option<Arc<Stockfish>>,
-    /// Fast Search (the port's own option): None, the reference's two passes.
-    pub fast: Option<FastEngines>,
+    /// Fast Search (the port's own option): the engine of both passes. None:
+    /// the reference's passes.
+    pub fast: Option<Arc<Stockfish>>,
 }
 
-/// The engines of Fast Search. The reference runs its two passes one after the
-/// other on one core; here pass 1 is shared by several engines, each valuing
-/// its share of the moves, and pass 2 runs on several threads. The values
-/// differ from the reference's, not their quality (docs/PERFORMANCE.md).
-#[derive(Clone)]
-pub struct FastEngines {
-    /// The engines that share pass 1, one thread each.
-    pub pool: Vec<Arc<Stockfish>>,
-    /// The engine of pass 2.
-    pub wide: Arc<Stockfish>,
-}
-
-impl FastEngines {
-    /// None: too few cores, or an engine did not start (the reference's passes
-    /// are used).
-    fn launch(path: &Path, cache: &Option<Arc<SfCache>>) -> Option<FastEngines> {
-        // Half the cores at most: the rest drives the network and the interface.
-        let cores = (usable_cores() / 2).min(FAST_CORES);
-        if cores < 2 {
-            return None;
-        }
-        let start = |threads: usize| {
-            let options = LaunchOptions {
-                threads: u32::try_from(threads).unwrap_or(1),
-                cache: cache.clone(),
-                hash_mb: Some(FAST_HASH_MB),
-            };
-            Stockfish::launch(path, &options).ok().map(Arc::new)
-        };
-        Some(FastEngines {
-            pool: (0..cores).map(|_| start(1)).collect::<Option<_>>()?,
-            wide: start(cores)?,
-        })
+/// The engine of Fast Search: both passes, on several threads, where the
+/// reference runs them on one. The values differ from the reference's, not
+/// their quality (docs/PERFORMANCE.md). None: too few cores, or it did not
+/// start (the reference's passes are used).
+fn fast_engine(path: &Path, cache: &Option<Arc<SfCache>>) -> Option<Arc<Stockfish>> {
+    // Half the cores at most: the rest drives the network and the interface.
+    let threads = (usable_cores() / 2).min(FAST_THREADS);
+    if threads < 2 {
+        return None;
     }
+    let options = LaunchOptions {
+        threads: u32::try_from(threads).ok()?,
+        cache: cache.clone(),
+        hash_mb: Some(FAST_HASH_MB),
+    };
+    Stockfish::launch(path, &options).ok().map(Arc::new)
 }
 
 impl Engines {
@@ -1125,7 +1107,7 @@ impl Engines {
         Engines::launch_with(path, net_threads, false)
     }
 
-    /// `launch`, with the engines of Fast Search when `fast`.
+    /// `launch`, with the engine of Fast Search when `fast`.
     pub fn launch_with(
         path: &Path,
         net_threads: usize,
@@ -1139,9 +1121,7 @@ impl Engines {
         let start = || Stockfish::launch(path, &options).ok().map(Arc::new);
         let cores = usable_cores();
         let main = Arc::new(Stockfish::launch(path, &options)?);
-        let fast = fast
-            .then(|| FastEngines::launch(path, &options.cache))
-            .flatten();
+        let fast = fast.then(|| fast_engine(path, &options.cache)).flatten();
         // Fast Search does not speculate: no second nor third engine.
         let alone = fast.is_some();
         let spec = if cores >= 2 && !alone { start() } else { None };
@@ -1208,47 +1188,16 @@ impl SfJob {
     }
 }
 
-/// Fast Search's pass 1: each engine of `pool` values its share of the legal
-/// moves with its share of `FAST_PASS1_NODES`. Best value first, as a pass.
-/// None: stopped, or a move without a value.
-fn shared_pass1(
-    pool: &[Arc<Stockfish>],
+/// Fast Search's pass 1, on its engine.
+fn fast_pass1(
+    engine: &Stockfish,
     job: &SfJob,
-    legal: &[String],
+    n_legal: usize,
     stop: &AtomicBool,
 ) -> Result<Option<Values>, StockfishError> {
-    let k = pool.len();
-    let parts: Vec<Vec<String>> = (0..k)
-        .map(|i| legal.iter().skip(i).step_by(k).cloned().collect())
-        .collect();
-    let got: Vec<Result<Option<Values>, StockfishError>> = thread::scope(|s| {
-        let runs: Vec<_> = pool
-            .iter()
-            .zip(&parts)
-            .filter(|(_, p)| !p.is_empty())
-            .map(|(e, p)| {
-                let nodes = FAST_PASS1_NODES * p.len() as u64 / legal.len().max(1) as u64;
-                thread::Builder::new()
-                    .name("toby2-pass1".to_string())
-                    .spawn_scoped(s, move || e.pass2(&job.position(), p, nodes, stop))
-            })
-            .collect();
-        runs.into_iter()
-            .map(|h| match h {
-                Ok(h) => h.join().unwrap_or(Err(StockfishError::Poisoned)),
-                Err(e) => Err(StockfishError::Io(e)),
-            })
-            .collect()
-    });
-    let mut all = Values::new();
-    for g in got {
-        match g? {
-            Some(v) => all.extend(v),
-            None => return Ok(None),
-        }
-    }
-    all.sort_by_key(|(_, cp)| std::cmp::Reverse(*cp));
-    Ok((all.len() == legal.len()).then_some(all))
+    engine
+        .pass1(&job.position(), n_legal, PASS1_NODES, stop, &mut |_, _| {})
+        .map(|r| r.map(|r| r.values))
 }
 
 /// How often a wait for a speculation reads `stop`.
@@ -1492,7 +1441,7 @@ enum Pass2 {
 /// same, else a search on the main engine.
 fn extension(
     main: &Stockfish,
-    wide: Option<&Stockfish>,
+    fast: Option<&Stockfish>,
     job: &SfJob,
     spec: Option<Speculation>,
     spec3: Option<&Spec3Shared>,
@@ -1513,9 +1462,9 @@ fn extension(
             tm.push(("spec3_used", if ext.is_some() { 1.0 } else { 0.0 }));
         }
     }
-    if let Some(wide) = wide {
-        // Fast Search; an engine that fails leaves the reference's pass.
-        ext = wide
+    if let Some(fast) = fast {
+        // Fast Search; its engine that fails leaves the reference's pass.
+        ext = fast
             .pass2(&job.position(), cands, FAST_PASS2_NODES, &job.stop)
             .ok()
             .flatten();
@@ -1781,22 +1730,17 @@ impl Searcher {
             return;
         };
         let job = SfJob::new(game, stop);
-        let legal: Vec<String> = game
-            .position()
-            .legal_moves()
-            .iter()
-            .map(|m| m.uci())
-            .collect();
-        if legal.is_empty() {
+        let n_legal = game.position().legal_moves().len();
+        if n_legal == 0 {
             return;
         }
         let (fen, history) = (job.fen.clone(), job.history.clone());
-        let (pool, stop) = (fast.pool.clone(), Arc::clone(stop));
+        let (fast, stop) = (Arc::clone(fast), Arc::clone(stop));
         let (tx, result) = mpsc::channel();
         let run = thread::Builder::new()
             .name("toby2-warm".to_string())
             .spawn(move || {
-                let _ = tx.send(shared_pass1(&pool, &job, &legal, &stop));
+                let _ = tx.send(fast_pass1(&fast, &job, n_legal, &stop));
             });
         if let (Ok(_), Ok(mut w)) = (run, self.warm.lock()) {
             *w = Some(Warm {
@@ -2102,23 +2046,17 @@ impl Searcher {
                 .map_err(|_| SearchError::Thread)?
         };
         let tp = Instant::now();
-        // An engine of Fast Search that fails leaves the reference's pass.
-        let shared = eng.fast.as_ref().and_then(|fast| {
-            let legal: Vec<String> = game
-                .position()
-                .legal_moves()
-                .iter()
-                .map(|m| m.uci())
-                .collect();
+        // The engine of Fast Search that fails leaves the reference's pass.
+        let quick = eng.fast.as_ref().and_then(|fast| {
             let warm = self.warm.lock().ok().and_then(|mut w| w.take());
             match warm.filter(|w| w.fen == job.fen && w.history == job.history) {
                 Some(w) => w.result.recv().unwrap_or(Ok(None)),
-                None => shared_pass1(&fast.pool, &job, &legal, stop),
+                None => fast_pass1(fast, &job, n_legal, stop),
             }
             .ok()
             .flatten()
         });
-        let pass1 = match shared {
+        let pass1 = match quick {
             Some(v) => Ok(Some(v)),
             None if eng.fast.is_some() && stop.load(Ordering::SeqCst) => Ok(None),
             None => eng
@@ -2149,7 +2087,7 @@ impl Searcher {
         }
         let t2 = Instant::now();
         let p2 = {
-            let wide = eng.fast.as_ref().map(|f| Arc::clone(&f.wide));
+            let fast = eng.fast.clone();
             let (main, job, spec, s3, guess, c) = (
                 Arc::clone(&eng.main),
                 job.clone(),
@@ -2161,7 +2099,7 @@ impl Searcher {
             thread::Builder::new()
                 .name("toby2-pass2".to_string())
                 .spawn(move || {
-                    extension(&main, wide.as_deref(), &job, spec, s3.as_ref(), &guess, &c)
+                    extension(&main, fast.as_deref(), &job, spec, s3.as_ref(), &guess, &c)
                 })
                 .map_err(|_| SearchError::Thread)?
         };

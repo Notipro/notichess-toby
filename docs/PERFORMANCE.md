@@ -231,23 +231,23 @@ alternated (the machine has no fan: single runs are not comparable).
 every move and 3 million on the candidates. Error in expected score (points out
 of 100); the gap to the reference search with its 95 % interval.
 
-| | Reference search | Shared pass 1, pass 2 on 4 threads |
+| | Reference search | Both passes on 4 threads |
 |---|---|---|
-| Time of both passes | 279 ms | 110 ms |
-| Error on the candidates | 1.65 | 1.60 (-0.05 +/- 0.12) |
-| Error weighted by the human probability | 1.65 | 1.58 (-0.07 +/- 0.12) |
-| Loss of the best valued move | 0.47 | 0.34 (-0.14 +/- 0.19) |
+| Time of both passes | 269 ms | 109 ms |
+| Error on the candidates | 1.65 | 1.67 (+0.02 +/- 0.14) |
+| Error weighted by the human probability | 1.65 | 1.63 (-0.03 +/- 0.13) |
+| Loss of the best valued move | 0.47 | 0.39 (-0.08 +/- 0.17) |
 
 The errors above 10 points are as rare (1.0 % of the candidates against 0.9 %).
-Several threads make a search vary from one run to the next: the row is the
-first of two runs.
+Several threads make a search vary a little from one run to the next.
 
 **The prediction of human moves**, 450 positions of blitz games (1500, 1900 and
 2200 on Lichess): the mean surprise on the move played goes from 1.4142 to
 1.4150 (+0.0009 +/- 0.0029), the most probable move is the same in 98.9 % of the
 positions, the probabilities move by 0.9 % on average.
 
-Tried and dropped: each candidate searched alone (its value is as good, the
+Tried and dropped: pass 1 shared by four engines (4 ms sooner, the same
+quality, 630 MB more), each candidate searched alone (its value is as good, the
 order of the candidates less), pass 2 on 6 threads (less accurate), tract's
 other matrix kernels on Metal (no faster), and any of this with the network on
 the processor (the network is the limit there, and takes the cores).
