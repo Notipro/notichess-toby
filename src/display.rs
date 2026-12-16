@@ -89,6 +89,11 @@ pub struct Shown {
     shown: HashSet<String>,
     /// Moves already listed to Nibbler (`LISTED`).
     listed: HashSet<String>,
+    /// Human Lines (the port's own): a move's line, the move then its likely
+    /// replies, written as its pv.
+    lines: HashMap<String, Vec<String>>,
+    /// The moves the last block listed, in probability order.
+    last: Vec<String>,
 }
 
 /// Python's `seq[:n]`, `n` negative included.
@@ -138,6 +143,32 @@ impl Shown {
         self.shown.extend(moves.into_iter().cloned());
     }
 
+    /// Human Lines: each (move, line) replaces the move's line; a line starts
+    /// with its move.
+    pub fn set_lines(&mut self, lines: impl IntoIterator<Item = (String, Vec<String>)>) {
+        self.lines.extend(lines);
+    }
+
+    /// The line of `u`: the move alone without one.
+    pub fn line(&self, u: &str) -> Vec<String> {
+        self.lines
+            .get(u)
+            .cloned()
+            .unwrap_or_else(|| vec![u.to_string()])
+    }
+
+    /// The moves the last block listed, in probability order.
+    pub fn last_moves(&self) -> &[String] {
+        &self.last
+    }
+
+    /// The pv of `u`'s line: `u` alone without Human Lines.
+    fn pv(&self, u: &str) -> String {
+        self.lines
+            .get(u)
+            .map_or_else(|| u.to_string(), |l| l.join(" "))
+    }
+
     /// The lines of a block (`emit`).
     pub fn emit(&mut self, pos: &Position, o: &DisplayOptions, b: &Block<'_>) -> Vec<String> {
         let fmt = o.display;
@@ -176,6 +207,7 @@ impl Shown {
         if items.is_empty() {
             items = keep.iter().copied().take(1).collect();
         }
+        self.last = items.iter().map(|(u, _)| (*u).clone()).collect();
         let listed: HashSet<&String> = items.iter().map(|(u, _)| *u).collect();
         let rest: f64 = b
             .dist
@@ -229,11 +261,12 @@ impl Shown {
                 for (k, (u, _)) in items.iter().enumerate() {
                     let Some((wl, d)) = ev(u) else { continue };
                     out.push(format!(
-                        "info depth {depth} seldepth {depth} multipv {} score cp {} wdl {} nodes {NIBBLER_NODES} nps {} time {ms} pv {u}",
+                        "info depth {depth} seldepth {depth} multipv {} score cp {} wdl {} nodes {NIBBLER_NODES} nps {} time {ms} pv {}",
                         k + 1,
                         q_to_cp(wl),
                         wdl_text(wl, d),
                         nps(NIBBLER_NODES),
+                        self.pv(u),
                     ));
                 }
             }
@@ -262,10 +295,11 @@ impl Shown {
                         prior.get(u.as_str()).copied().unwrap_or(0.0),
                     ));
                     out.push(format!(
-                        "info depth {depth} seldepth {depth} multipv {} score cp {cp}{wdl_s} nodes {} nps {} time {ms} pv {u}",
+                        "info depth {depth} seldepth {depth} multipv {} score cp {cp}{wdl_s} nodes {} nps {} time {ms} pv {}",
                         k + 1,
                         b.nodes,
                         nps(b.nodes),
+                        self.pv(u),
                     ));
                 }
                 if let Some((wl, d)) = b.root_eval {
@@ -302,10 +336,11 @@ impl Shown {
                         _ => String::new(),
                     };
                     out.push(format!(
-                        "info depth {depth} seldepth {depth} multipv {} score cp {cp}{w} nodes {} nps {} time {ms} pv {u}",
+                        "info depth {depth} seldepth {depth} multipv {} score cp {cp}{w} nodes {} nps {} time {ms} pv {}",
                         k + 1,
                         b.nodes,
                         nps(b.nodes),
+                        self.pv(u),
                     ));
                 }
             }
@@ -321,5 +356,50 @@ impl Shown {
         let note = if b.provisional { " (provisional)" } else { "" };
         out.push(format!("info string Toby{note}: {}", text.join(" ")));
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_is_the_pv_of_its_move_in_every_display() {
+        let pos = Position::startpos();
+        let dist = vec![("e2e4".to_string(), 0.6), ("d2d4".to_string(), 0.4)];
+        let evals = vec![
+            ("e2e4".to_string(), (0.1, 0.5)),
+            ("d2d4".to_string(), (0.0, 0.6)),
+        ];
+        let block = Block {
+            stage: 3,
+            provisional: false,
+            dist: &dist,
+            prior: &dist,
+            evals: &evals,
+            root_eval: Some((0.05, 0.5)),
+            nodes: 1,
+            elapsed_ms: 1,
+        };
+        for display in Display::ALL {
+            let o = DisplayOptions {
+                display,
+                multipv: 500,
+                show_wdl: true,
+            };
+            let mut shown = Shown::default();
+            let line = vec!["e2e4".to_string(), "e7e5".to_string()];
+            shown.set_lines([("e2e4".to_string(), line)]);
+            let out = shown.emit(&pos, &o, &block);
+            let pvs: Vec<&str> = out
+                .iter()
+                .filter(|l| l.starts_with("info depth"))
+                .filter_map(|l| l.split_once(" pv ").map(|(_, pv)| pv))
+                .collect();
+            assert_eq!(pvs.len(), 2, "{display:?}: {out:#?}");
+            assert!(pvs.contains(&"e2e4 e7e5"), "{display:?}: {out:#?}");
+            assert!(pvs.contains(&"d2d4"), "{display:?}: {out:#?}");
+            assert_eq!(shown.last_moves(), ["e2e4", "d2d4"], "{display:?}");
+        }
     }
 }
