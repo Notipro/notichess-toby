@@ -16,6 +16,7 @@
 //! Folders never appear in a message: they end up in the interface's logs, and
 //! a path holds the user's name ([`hide_paths`]).
 
+use std::collections::HashSet;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -53,6 +54,8 @@ const MAX_THREADS: usize = 64;
 /// Longest wait for a search that was told to stop before the engine goes on
 /// without it (`join(timeout=3)` in the reference, plus the engine's own grace).
 const JOIN_GRACE: Duration = Duration::from_secs(5);
+/// Human Lines: the longest line, in moves, its first move included.
+const HUMAN_LINE_MOVES: usize = 10;
 static VERSION_WARNED: AtomicBool = AtomicBool::new(false);
 
 /// The frozen calibration and display lines of the level model, printed once
@@ -197,6 +200,8 @@ struct Options {
     threads: usize,
     move_evals: bool,
     position_eval: PositionEval,
+    /// Human Lines (the port's own option, off: the reference's output).
+    human_lines: bool,
     base: u32,
     increment: i32,
     /// Folder of the converted models (`WeightsFile`), empty: `TOBY_MODELS`.
@@ -277,6 +282,7 @@ impl Options {
             threads: 0,
             move_evals: true,
             position_eval: PositionEval::Toby2,
+            human_lines: false,
             base: 0,
             increment: -1,
             weights: String::new(),
@@ -310,6 +316,7 @@ impl Options {
             }
             "Provisional Lines" => self.provisional = is_true(value),
             "Deepening" => self.deepening = is_true(value),
+            "Human Lines" => self.human_lines = is_true(value),
             "UCI_ShowWDL" => self.show_wdl = is_true(value),
             "Rating Source" => {
                 if let Some(s) = RatingSource::from_name(value) {
@@ -399,6 +406,7 @@ impl Options {
             move_evals: self.move_evals,
             position_eval: self.position_eval,
             deepening: self.deepening,
+            human_lines: self.human_lines,
         }
     }
 
@@ -472,6 +480,7 @@ fn option_lines(default_display: Display) -> Vec<String> {
         format!("option name Network Threads type spin default 0 min 0 max {MAX_THREADS}"),
         combo("Move Evaluations", "Toby 2", &["Toby 2", "Off"]),
         combo("Position Evaluation", "Toby 2", &["Toby 2", "Network"]),
+        "option name Human Lines type check default false".to_string(),
         "option name Human Blunder Check type check default true".to_string(),
         "option name Base Time type spin default 0 min 0 max 36000".to_string(),
         "option name Increment type spin default -1 min -1 max 600".to_string(),
@@ -925,6 +934,7 @@ impl Job {
             };
             self.emit(shown, &block);
             self.out.heart_stop();
+            self.extend_lines(searcher, settings, shown, &block);
             self.await_stop();
             return best;
         }
@@ -946,12 +956,20 @@ impl Job {
                 self.out.line(&self.evaluation_line(settings, ans));
             }
         }
+        // Human Lines: each move computed, then B's reply.
+        if let Some(c) = &ans.children {
+            shown.set_lines(
+                c.replies
+                    .iter()
+                    .map(|(u, r)| (u.clone(), vec![u.clone(), r.clone()])),
+            );
+        }
         if self.stopped() {
             // Stopped while the children ran: the answer is played without its final block.
             self.await_stop();
             return best;
         }
-        let block = Block {
+        let mut block = Block {
             stage: 3,
             provisional: false,
             dist: &dist,
@@ -963,24 +981,84 @@ impl Job {
         };
         self.emit(shown, &block);
         self.out.heart_stop();
-        if self.go.infinite && !self.stopped() {
-            if let Some(d) = searcher.deepen(&self.game, settings, &self.go, ans, &self.stop) {
-                let block = Block {
-                    stage: 3,
-                    provisional: false,
-                    dist: &dist,
-                    prior: &prior,
-                    evals: &d.upd,
-                    root_eval: Some(d.eval()),
-                    nodes: 1,
-                    elapsed_ms: self.elapsed_ms(),
-                };
-                self.emit(shown, &block);
-                self.out.line("info string toby deepened");
-            }
+        let deepened = if self.go.infinite && !self.stopped() {
+            searcher.deepen(&self.game, settings, &self.go, ans, &self.stop)
+        } else {
+            None
+        };
+        if let Some(d) = &deepened {
+            shown.set_lines(d.lines.iter().cloned());
+            block = Block {
+                evals: &d.upd,
+                root_eval: Some(d.eval()),
+                nodes: 1,
+                elapsed_ms: self.elapsed_ms(),
+                ..block
+            };
+            self.emit(shown, &block);
+            self.out.line("info string toby deepened");
         }
+        self.extend_lines(searcher, settings, shown, &block);
         self.await_stop();
         best
+    }
+
+    /// Human Lines in `go infinite`: each line of the last block grows by
+    /// network B's own move after it (`Searcher::human_moves`, every line in
+    /// one batch), one move per line and per round, each round shown as
+    /// `block` again (evaluations unchanged), up to `HUMAN_LINE_MOVES` or the
+    /// game's end. `stop` is read between two rounds.
+    fn extend_lines(
+        &self,
+        searcher: &Searcher,
+        settings: &Settings,
+        shown: &mut Shown,
+        block: &Block<'_>,
+    ) {
+        if !(settings.human_lines && self.go.infinite) {
+            return;
+        }
+        // Lines B gave no move after (the game's end, a move outside the vocabulary).
+        let mut ended: HashSet<String> = HashSet::new();
+        while !self.stopped() {
+            let heads: Vec<String> = shown
+                .last_moves()
+                .iter()
+                .filter(|u| !ended.contains(*u) && shown.line(u).len() < HUMAN_LINE_MOVES)
+                .cloned()
+                .collect();
+            if heads.is_empty() {
+                return;
+            }
+            let lines: Vec<Vec<String>> = heads.iter().map(|u| shown.line(u)).collect();
+            let Ok(next) = searcher.human_moves(&self.game, settings, &self.go, &lines) else {
+                return;
+            };
+            if self.stopped() {
+                return;
+            }
+            let mut grown = false;
+            for ((u, mut line), m) in heads.into_iter().zip(lines).zip(next) {
+                match m {
+                    Some(m) => {
+                        line.push(m);
+                        shown.set_lines([(u, line)]);
+                        grown = true;
+                    }
+                    None => {
+                        ended.insert(u);
+                    }
+                }
+            }
+            if grown {
+                let again = Block {
+                    evals: &[],
+                    elapsed_ms: self.elapsed_ms(),
+                    ..*block
+                };
+                self.emit(shown, &again);
+            }
+        }
     }
 
     /// `info string toby evaluation moves ... position ...` (children computed).

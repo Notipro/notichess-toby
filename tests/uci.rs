@@ -4,6 +4,7 @@
 //! reference's `uci_<display>.jsonl` (needs `TOBY_MODELS` and `STOCKFISH`,
 //! skipped with a message without them, unless `TOBY_REQUIRE_MODEL=1`).
 
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -11,6 +12,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use notichess_toby::board::Game;
 use serde_json::Value;
 
 const WAIT: Duration = Duration::from_secs(120);
@@ -104,6 +106,19 @@ impl Session {
 
     fn until_prefix(&self, prefix: &str) -> Vec<String> {
         self.until(|l| l.starts_with(prefix))
+    }
+
+    /// The lines said within `d`.
+    fn during(&self, d: Duration) -> Vec<String> {
+        let end = Instant::now() + d;
+        let mut got = Vec::new();
+        while let Ok(l) = self
+            .lines
+            .recv_timeout(end.saturating_duration_since(Instant::now()))
+        {
+            got.push(l);
+        }
+        got
     }
 
     /// Closes stdin and returns what was left; the process must end.
@@ -210,6 +225,7 @@ fn handshake_lists_the_options_and_ends_with_uciok() {
         "Move Evaluations type combo default Toby 2 var Toby 2 var Off",
         "Position Evaluation type combo default Toby 2 var Toby 2 var Network",
         "Human Blunder Check type check default true",
+        "Human Lines type check default false",
         "Base Time type spin default 0 min 0 max 36000",
         "Increment type spin default -1 min -1 max 600",
         "WeightsFile type string",
@@ -791,6 +807,105 @@ fn a_network_with_another_fingerprint_is_refused() {
     );
     assert!(!said.contains("modèle"), "{said}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The moves of an `info depth` line's pv.
+fn pv(line: &str) -> Vec<&str> {
+    line.split_once(" pv ")
+        .map_or_else(Vec::new, |(_, pv)| pv.split_whitespace().collect())
+}
+
+/// `HUMAN_LINE_MOVES` of src/uci.rs: the longest line, its first move included.
+const HUMAN_LINE_MOVES: usize = 10;
+/// Longest wait from `stop` to `bestmove` while the lines grow.
+const HUMAN_LINES_STOP: Duration = Duration::from_secs(3);
+
+/// Every pv of `infos` is legal from `root`.
+fn assert_legal_pvs(root: &str, infos: &[&String]) {
+    for l in infos {
+        let mut game = Game::from_position_command(root).expect("position");
+        for u in pv(l) {
+            assert!(
+                is_uci_move(u) && game.push_uci(u).is_ok(),
+                "{u} is not legal in {l}"
+            );
+        }
+    }
+}
+
+#[test]
+fn human_lines_follow_each_move_with_the_likely_replies() {
+    let Some(mut s) = real_session() else { return };
+    for o in [
+        // ChessBase lists by probability: line 1 is the move played.
+        "setoption name Display value ChessBase",
+        "setoption name White Rating value 2000",
+        "setoption name Black Rating value 2000",
+        "setoption name Human Lines value true",
+    ] {
+        s.send(o);
+    }
+    s.send("isready");
+    let ready = s.until_prefix("readyok");
+    assert!(
+        !ready.iter().any(|l| l.contains("unavailable")),
+        "{ready:#?}"
+    );
+    let root = "startpos moves e2e4";
+    s.send(&format!("position {root}"));
+    s.send("go infinite");
+    let mut got = s.until(|l| l == "info string toby deepened" || l.starts_with("bestmove"));
+    // The final and deepened blocks: each move, then its reply.
+    assert!(
+        got.iter()
+            .any(|l| l.starts_with("info depth") && pv(l).len() >= 2),
+        "{got:#?}"
+    );
+    // Then, until stop, each line grows by network B's own move.
+    got.extend(
+        s.until(|l| (l.starts_with("info depth") && pv(l).len() >= 4) || l.starts_with("bestmove")),
+    );
+    assert!(!got.iter().any(|l| l.starts_with("bestmove")), "{got:#?}");
+    let t = Instant::now();
+    s.send("stop");
+    got.extend(s.until_prefix("bestmove"));
+    let waited = t.elapsed();
+    assert!(waited < HUMAN_LINES_STOP, "bestmove {waited:?} after stop");
+    let infos: Vec<&String> = got.iter().filter(|l| l.starts_with("info depth")).collect();
+    assert_legal_pvs(root, &infos);
+    let first = infos
+        .iter()
+        .rev()
+        .find(|l| l.contains(" multipv 1 "))
+        .expect("a line 1");
+    assert_eq!(pv(first).first().copied(), Some(bestmove(&got)), "{got:#?}");
+
+    // Without Deepening, a line only grows: up to its longest, then no more.
+    s.send("setoption name Deepening value false");
+    s.send("go infinite");
+    let mut got = s.until(|l| {
+        (l.starts_with("info depth") && pv(l).len() >= HUMAN_LINE_MOVES)
+            || l.starts_with("bestmove")
+    });
+    // Rounds after the longest line, if the growth went on.
+    got.extend(s.during(Duration::from_secs(2)));
+    s.send("stop");
+    got.extend(s.until_prefix("bestmove"));
+    let infos: Vec<&String> = got.iter().filter(|l| l.starts_with("info depth")).collect();
+    assert_legal_pvs(root, &infos);
+    assert!(
+        infos.iter().any(|l| pv(l).len() == HUMAN_LINE_MOVES),
+        "{got:#?}"
+    );
+    let mut last: HashMap<&str, Vec<&str>> = HashMap::new();
+    for l in &infos {
+        let line = pv(l);
+        assert!(line.len() <= HUMAN_LINE_MOVES, "{l}");
+        if let Some(before) = last.get(line[0]) {
+            assert!(line.starts_with(before), "{l} after {before:?}");
+        }
+        last.insert(line[0], line);
+    }
 }
 
 // ---------------------------------------------------------------------------
