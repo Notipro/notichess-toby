@@ -224,8 +224,9 @@ alternated (the machine has no fan: single runs are not comparable).
 
 | Answer, median | Reference search | Fast Search |
 |---|---|---|
-| Toby alone | 0.29 to 0.38 s | 0.16 s |
+| Toby alone | 0.29 to 0.31 s | 0.15 s |
 | Another Stockfish on 6 threads beside it | 0.57 s | 0.26 s |
+| Memory, Toby and its engines | 1,150 MB | 1,275 MB |
 
 **Stockfish's values**, 220 positions, against a search of 4 million nodes on
 every move and 3 million on the candidates. Error in expected score (points out
@@ -238,13 +239,14 @@ of 100); the gap to the reference search with its 95 % interval.
 | Error weighted by the human probability | 1.65 | 1.63 (-0.03 +/- 0.13) |
 | Loss of the best valued move | 0.47 | 0.39 (-0.08 +/- 0.17) |
 
-The errors above 10 points are as rare (1.0 % of the candidates against 0.9 %).
+The errors above 10 points stay rare (1.3 % of the candidates against 0.9 %).
 Several threads make a search vary a little from one run to the next.
 
 **The prediction of human moves**, 450 positions of blitz games (1500, 1900 and
-2200 on Lichess): the mean surprise on the move played goes from 1.4142 to
-1.4150 (+0.0009 +/- 0.0029), the most probable move is the same in 98.9 % of the
-positions, the probabilities move by 0.9 % on average.
+2200 on Lichess), two runs: the mean surprise on the move played goes from 1.4142
+to 1.4138 and 1.4141 (-0.0004 and -0.0001 +/- 0.0028), the most probable move is
+the same in 99.3 and 99.1 % of the positions, the probabilities move by 0.9 % on
+average.
 
 Tried and dropped: pass 1 shared by four engines (4 ms sooner, the same
 quality, 630 MB more), each candidate searched alone (its value is as good, the
