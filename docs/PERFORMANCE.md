@@ -224,8 +224,8 @@ alternated (the machine has no fan: single runs are not comparable).
 
 | Answer, median | Reference search | Fast Search |
 |---|---|---|
-| Toby alone | 0.35 to 0.40 s | 0.21 to 0.25 s |
-| Another Stockfish on 6 threads beside it | 0.84 s | 0.40 s |
+| Toby alone | 0.29 to 0.38 s | 0.16 s |
+| Another Stockfish on 6 threads beside it | 0.57 s | 0.26 s |
 
 **Stockfish's values**, 220 positions, against a search of 4 million nodes on
 every move and 3 million on the candidates. Error in expected score (points out
@@ -233,20 +233,28 @@ of 100); the gap to the reference search with its 95 % interval.
 
 | | Reference search | Shared pass 1, pass 2 on 4 threads |
 |---|---|---|
-| Time of both passes | 293 ms | 122 ms |
-| Error on the candidates | 1.65 | 1.72 (+0.07 +/- 0.13) |
-| Error weighted by the human probability | 1.65 | 1.62 (-0.03 +/- 0.14) |
-| Loss of the best valued move | 0.47 | 0.33 (-0.14 +/- 0.18) |
+| Time of both passes | 279 ms | 110 ms |
+| Error on the candidates | 1.65 | 1.60 (-0.05 +/- 0.12) |
+| Error weighted by the human probability | 1.65 | 1.58 (-0.07 +/- 0.12) |
+| Loss of the best valued move | 0.47 | 0.34 (-0.14 +/- 0.19) |
 
-These passes had 150,000 and 400,000 nodes; pass 1 at 100,000 nodes, the value
-kept, measured the same with a pass 2 of 300,000 nodes on 2 threads.
+The errors above 10 points are as rare (1.0 % of the candidates against 0.9 %).
+Several threads make a search vary from one run to the next: the row is the
+first of two runs.
 
 **The prediction of human moves**, 450 positions of blitz games (1500, 1900 and
 2200 on Lichess): the mean surprise on the move played goes from 1.4142 to
-1.4151 (+0.0009 +/- 0.0023), the most probable move is the same in 98.9 % of the
-positions, the probabilities move by 0.86 % on average.
+1.4150 (+0.0009 +/- 0.0029), the most probable move is the same in 98.9 % of the
+positions, the probabilities move by 0.9 % on average.
 
 Tried and dropped: each candidate searched alone (its value is as good, the
 order of the candidates less), pass 2 on 6 threads (less accurate), tract's
 other matrix kernels on Metal (no faster), and any of this with the network on
 the processor (the network is the limit there, and takes the cores).
+
+## The processor beside another engine
+
+On the M4 (10 cores), with another Stockfish on 6 threads, three alternated runs
+of 20 positions: the child batches on 6 threads answer in 1.35 s on average,
+on 8 (the automatic count) in 1.76 s. An interface in that case sets
+`Network Threads`, which the child batches follow.

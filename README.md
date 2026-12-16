@@ -167,7 +167,8 @@ so; an explicit `Metal` that fails is an error.
 
 `Network Threads`: at 0, network B runs on the cores left free by the engines,
 the usable cores minus 2 and at most 8 (never fewer than B's own threads: 2
-with 4 cores or more, else 1). A value above 0 is used as it is.
+with 4 cores or more, else 1). A value above 0 is used as it is, for the batches
+of children too: the numbers do not depend on it.
 
 `Human Lines` (this port's own option, off by default): each line's `pv` is a
 sequence of human moves, the move then the most probable reply, and so on. The

@@ -1827,6 +1827,17 @@ impl Searcher {
         }
     }
 
+    /// The child batches on `threads` threads too (option Network Threads): an
+    /// interface that runs another engine beside Toby shares its cores. Same
+    /// numbers whatever the count. `TOBY2_CHILD_THREADS` comes first.
+    pub fn with_child_threads(mut self, threads: usize) -> Searcher {
+        if child_threads_from_env().is_none_or(|n| n == 0) {
+            self.child_threads = threads.max(1);
+            self.net.prepare_pool(self.child_threads);
+        }
+        self
+    }
+
     /// The child batches' threads on the processor (a GPU ignores it).
     pub fn child_threads(&self) -> usize {
         self.child_threads

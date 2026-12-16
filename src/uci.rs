@@ -682,10 +682,11 @@ impl Loaded {
             Ok(net) => {
                 let label = path_label(&net, Path::new(&models), device);
                 let own = engines.as_ref().map(copy_engines);
-                (
-                    Some(Arc::new(Searcher::new(Arc::new(net), own, label))),
-                    None,
-                )
+                let mut searcher = Searcher::new(Arc::new(net), own, label);
+                if opts.threads > 0 {
+                    searcher = searcher.with_child_threads(opts.threads);
+                }
+                (Some(Arc::new(searcher)), None)
             }
             Err(e) => (None, Some(hide(e.to_string()))),
         };
