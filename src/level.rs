@@ -498,6 +498,7 @@ impl LevelNet {
             ],
             runtime,
             options,
+            false,
         )?;
         let grid_rbf = (GRID_START..=GRID_END)
             .step_by(GRID_STEP as usize)

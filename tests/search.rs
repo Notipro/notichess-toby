@@ -1297,6 +1297,100 @@ fn child_batches_run_on_the_child_threads() {
     assert_eq!(net.pools(), loaded, "a pool made during the search");
 }
 
+/// Fast Search: every legal move keeps a value, and the answer stays close to
+/// the reference's search (its quality is measured in docs/PERFORMANCE.md). A
+/// pass 1 started for another position (`warm`) is not taken.
+#[test]
+fn fast_search_values_every_move_and_stays_close() {
+    let Some(reference) = real_searcher() else {
+        return;
+    };
+    assert!(
+        reference.engines().is_some_and(|e| e.fast.is_none()),
+        "Fast Search is off by default"
+    );
+    let sf = std::env::var_os("STOCKFISH").expect("real_searcher read it");
+    let engines = Engines::launch_with(Path::new(&sf), 2, true).expect("Stockfish");
+    assert!(engines.fast.is_some(), "the engines of Fast Search");
+    let fast = Searcher::new(Arc::clone(reference.net()), Some(engines), Vec::new());
+    let settings = Settings {
+        white_rating: 1500,
+        black_rating: 1500,
+        source: RatingSource::LichessBlitz,
+        cadence: Cadence::Blitz,
+        base: None,
+        increment: None,
+        move_evals: true,
+        position_eval: PositionEval::Toby2,
+        deepening: false,
+        human_lines: false,
+    };
+    let game = |moves: &[&str]| {
+        common::game_of(&serde_json::json!({"root_fen": "startpos", "moves": moves}))
+    };
+    let other = game(&["d2d4"]);
+    for moves in [
+        &["e2e4", "c7c5", "g1f3", "d7d6"][..],
+        &["e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "g8f6", "f3g5"][..],
+    ] {
+        let g = game(moves);
+        let stop = Arc::new(AtomicBool::new(false));
+        let search = |s: &Searcher| {
+            s.search(&g, &settings, &Go::default(), &stop)
+                .expect("search")
+                .expect("an answer")
+        };
+        let a = search(&reference);
+        fast.warm(&other, &stop);
+        let cold = search(&fast);
+        fast.warm(&g, &stop);
+        for b in [cold, search(&fast)] {
+            let values = b.values.as_ref().expect("values");
+            assert_eq!(values.len(), b.legal.len(), "a value per legal move");
+            assert!(b.legal.iter().all(|m| values.iter().any(|(v, _)| v == m)));
+            assert!(b.children.is_some(), "the per-move W/D/L");
+            let far = a
+                .probabilities()
+                .iter()
+                .zip(b.probabilities())
+                .map(|(x, y)| (x - y).abs())
+                .fold(0.0, f64::max);
+            eprintln!("{moves:?}: largest probability gap {far:.4}");
+            assert!(far < 0.1, "a probability moved by {far}");
+        }
+    }
+    // Stopped before it starts: no answer, and the next search is not disturbed.
+    let stop = Arc::new(AtomicBool::new(true));
+    let g = game(&["g1f3"]);
+    fast.warm(&g, &stop);
+    let none = fast
+        .search(&g, &settings, &Go::default(), &stop)
+        .expect("search");
+    assert!(none.is_none(), "an answer after stop");
+}
+
+/// The body in half precision stays close to the full one.
+#[cfg(feature = "metal")]
+#[test]
+fn the_half_precision_body_stays_close() {
+    let Some(models) = std::env::var_os("TOBY_MODELS") else {
+        eprintln!("skipped: TOBY_MODELS not set");
+        return;
+    };
+    let load = |half| Net::load_with(Path::new(&models), Device::Metal, 1, half).expect("network");
+    let (full, half) = (load(false), load(true));
+    assert!(half.half() && !full.half());
+    let planes = vec![0.5f32; 112 * 64];
+    let extra = [0.1f32; 36];
+    let wdl = |n: &Net| {
+        let t = n.body(&planes, &extra, 1).expect("body");
+        n.value(&t, &[0.0, 0.0, 0.0, 0.0, 0.0, 1.0]).expect("value")[0]
+    };
+    for (a, b) in wdl(&full).iter().zip(wdl(&half)) {
+        assert!((a - b).abs() < 0.2, "{a} and {b}");
+    }
+}
+
 /// B on the reference's 2 threads and Stockfish, None (the test skipped)
 /// without them.
 fn real_searcher() -> Option<Searcher> {

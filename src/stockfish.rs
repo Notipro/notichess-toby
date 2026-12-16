@@ -405,14 +405,19 @@ impl Protocol {
 
     /// Lines written right after the handshake: `Threads` (when not the default)
     /// then `Hash`, as `configure({"Threads": t, "Hash": 64 * t})`.
-    pub fn launch_lines(&mut self, threads: u32) -> Result<Vec<String>, StockfishError> {
+    /// `hash_mb`: another `Hash`.
+    pub fn launch_lines(
+        &mut self,
+        threads: u32,
+        hash_mb: Option<u32>,
+    ) -> Result<Vec<String>, StockfishError> {
         let t = threads.max(1);
         let mut out = Vec::new();
         self.set_option(&mut out, "Threads", OptValue::Int(i64::from(t)))?;
         self.set_option(
             &mut out,
             "Hash",
-            OptValue::Int(i64::from(HASH_MB_PER_THREAD * t)),
+            OptValue::Int(i64::from(hash_mb.unwrap_or(HASH_MB_PER_THREAD * t))),
         )?;
         Ok(out)
     }
@@ -1030,12 +1035,15 @@ pub struct LaunchOptions {
     pub threads: u32,
     /// Cache shared by the engines of the process (None: no cache).
     pub cache: Option<Arc<SfCache>>,
+    /// `Hash` in MB (None: the reference's, `HASH_MB_PER_THREAD` per thread).
+    pub hash_mb: Option<u32>,
 }
 
 impl Default for LaunchOptions {
     fn default() -> Self {
         Self {
             threads: 1,
+            hash_mb: None,
             cache: None,
         }
     }
@@ -1160,7 +1168,7 @@ impl Stockfish {
         let (name, defs) = handshake(&mut io)?;
         let mut proto = Protocol::new(defs);
         let threads = options.threads.max(1);
-        for line in proto.launch_lines(threads)? {
+        for line in proto.launch_lines(threads, options.hash_mb)? {
             io.send(&line)?;
         }
         Ok(Self {

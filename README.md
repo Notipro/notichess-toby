@@ -147,6 +147,7 @@ does not take, changes nothing.
 | `Move Evaluations` | combo | Toby 2 | Toby 2, Off |
 | `Position Evaluation` | combo | Toby 2 | Toby 2, Network |
 | `Human Lines` | check | false | the port's own, see below |
+| `Fast Search` | check | false | the port's own, see below |
 | `Human Blunder Check` | check | true | accepted, no effect |
 | `Base Time` | spin | 0 | 0 to 36000 (seconds) |
 | `Increment` | spin | -1 | -1 to 600 (seconds) |
@@ -180,6 +181,13 @@ sent again as a block with the same evaluations; then
 general). In a game with a clock, the replies are computed within the move's
 time budget. Off, the output and the computations are those of the Python
 engine.
+
+`Fast Search` (this port's own option, off by default): the same answer sooner,
+with the network on a graphics card (on the processor it changes nothing).
+Stockfish's pass 1 is shared by up to 4 engines, pass 2 runs on up to 4 threads,
+the children start before pass 1 ends, and the network's body computes in half
+precision. The numbers differ a little from the Python engine's; their quality
+does not ([docs/PERFORMANCE.md](docs/PERFORMANCE.md)).
 
 ### toby level
 

@@ -231,6 +231,7 @@ fn handshake_lists_the_options_and_ends_with_uciok() {
         "Position Evaluation type combo default Toby 2 var Toby 2 var Network",
         "Human Blunder Check type check default true",
         "Human Lines type check default false",
+        "Fast Search type check default false",
         "Base Time type spin default 0 min 0 max 36000",
         "Increment type spin default -1 min -1 max 600",
         "WeightsFile type string",

@@ -213,3 +213,40 @@ on the processor.
 | `benchmarks/mac-m4-parity-cpu.json`, `benchmarks/mac-m4-parity-metal.json` | Mac, parity with the reference |
 
 Each file holds the options, the per-position times and moves, and the summary.
+
+## Fast Search
+
+The option `Fast Search` (off by default, graphics card only) changes the
+search, so it is judged on quality, not on identity.
+
+**Speed**, MacBook Air M4, Metal, 30 to 50 positions of blitz games, runs
+alternated (the machine has no fan: single runs are not comparable).
+
+| Answer, median | Reference search | Fast Search |
+|---|---|---|
+| Toby alone | 0.35 to 0.40 s | 0.21 to 0.25 s |
+| Another Stockfish on 6 threads beside it | 0.84 s | 0.40 s |
+
+**Stockfish's values**, 220 positions, against a search of 4 million nodes on
+every move and 3 million on the candidates. Error in expected score (points out
+of 100); the gap to the reference search with its 95 % interval.
+
+| | Reference search | Shared pass 1, pass 2 on 4 threads |
+|---|---|---|
+| Time of both passes | 293 ms | 122 ms |
+| Error on the candidates | 1.65 | 1.72 (+0.07 +/- 0.13) |
+| Error weighted by the human probability | 1.65 | 1.62 (-0.03 +/- 0.14) |
+| Loss of the best valued move | 0.47 | 0.33 (-0.14 +/- 0.18) |
+
+These passes had 150,000 and 400,000 nodes; pass 1 at 100,000 nodes, the value
+kept, measured the same with a pass 2 of 300,000 nodes on 2 threads.
+
+**The prediction of human moves**, 450 positions of blitz games (1500, 1900 and
+2200 on Lichess): the mean surprise on the move played goes from 1.4142 to
+1.4151 (+0.0009 +/- 0.0023), the most probable move is the same in 98.9 % of the
+positions, the probabilities move by 0.86 % on average.
+
+Tried and dropped: each candidate searched alone (its value is as good, the
+order of the candidates less), pass 2 on 6 threads (less accurate), tract's
+other matrix kernels on Metal (no faster), and any of this with the network on
+the processor (the network is the limit there, and takes the cores).
