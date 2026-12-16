@@ -313,12 +313,17 @@ fn threads_are_sent_only_when_not_the_default() {
         ])
     );
     assert_eq!(
-        fresh_protocol().launch_lines(4, Some(16)).unwrap(),
+        fresh_protocol().launch_lines(4, Some(32)).unwrap(),
         strings(&[
             "setoption name Threads value 4",
-            "setoption name Hash value 16"
+            "setoption name Hash value 32"
         ]),
         "the hash asked for"
+    );
+    assert_eq!(
+        fresh_protocol().launch_lines(4, Some(16)).unwrap(),
+        strings(&["setoption name Threads value 4"]),
+        "the engine's own default is not sent"
     );
 }
 
