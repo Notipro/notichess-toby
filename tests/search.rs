@@ -1299,7 +1299,8 @@ fn child_batches_run_on_the_child_threads() {
 
 /// Fast Search: every legal move keeps a value, and the answer stays close to
 /// the reference's search (its quality is measured in docs/PERFORMANCE.md). A
-/// pass 1 started for another position (`warm`) is not taken.
+/// pass 1 started for another position (`warm`) is not taken, and a stopped
+/// search does not disturb the next one.
 #[test]
 fn fast_search_values_every_move_and_stays_close() {
     let Some(reference) = real_searcher() else {
@@ -1311,6 +1312,11 @@ fn fast_search_values_every_move_and_stays_close() {
     );
     let sf = std::env::var_os("STOCKFISH").expect("real_searcher read it");
     let engines = Engines::launch_with(Path::new(&sf), 2, true).expect("Stockfish");
+    if search::usable_cores() < 4 {
+        assert!(engines.fast.is_none(), "too few cores");
+        eprintln!("skipped: fewer than 4 cores");
+        return;
+    }
     assert!(engines.fast.is_some(), "the engines of Fast Search");
     let fast = Searcher::new(Arc::clone(reference.net()), Some(engines), Vec::new());
     let settings = Settings {
@@ -1359,7 +1365,7 @@ fn fast_search_values_every_move_and_stays_close() {
             assert!(far < 0.1, "a probability moved by {far}");
         }
     }
-    // Stopped before it starts: no answer, and the next search is not disturbed.
+    // Stopped before it starts: no answer, then the same position is answered.
     let stop = Arc::new(AtomicBool::new(true));
     let g = game(&["g1f3"]);
     fast.warm(&g, &stop);
@@ -1367,6 +1373,122 @@ fn fast_search_values_every_move_and_stays_close() {
         .search(&g, &settings, &Go::default(), &stop)
         .expect("search");
     assert!(none.is_none(), "an answer after stop");
+    let stop = Arc::new(AtomicBool::new(false));
+    let next = fast
+        .search(&g, &settings, &Go::default(), &stop)
+        .expect("search")
+        .expect("an answer");
+    assert_eq!(next.values.expect("values").len(), next.legal.len());
+}
+
+/// Fast Search's engines die at their first search: the reference's passes of
+/// the main engine answer, with a value per move.
+#[cfg(unix)]
+#[test]
+fn fast_search_falls_back_to_the_reference_passes() {
+    let Some(reference) = real_searcher() else {
+        return;
+    };
+    let game = common::game_of(&serde_json::json!({"root_fen": "startpos", "moves": ["e2e4"]}));
+    let values: Vec<(String, i32)> = game
+        .position()
+        .legal_moves()
+        .iter()
+        .enumerate()
+        .map(|(i, m)| (m.uci(), 40 - i as i32))
+        .collect();
+    let (script, _) = fake_stockfish("fast-dead", &values);
+    let text = std::fs::read_to_string(&script).expect("fake engine");
+    let pass2 = "go nodes 250000 searchmoves*) set -- $line; shift 4; k=1; for m in \"$@\"; do \
+                 echo \"info depth 9 multipv $k score cp 77 nodes 2000 pv $m\"; k=$((k+1)); done; \
+                 echo \"bestmove $1\";;\n    go*searchmoves*) exit 1;;";
+    let i = text.find("go*searchmoves*)").expect("the pass 2 case");
+    let j = i + text[i..].find(";;").expect("its end") + 2;
+    let text = format!("{}{pass2}{}", &text[..i], &text[j..]);
+    std::fs::write(&script, text).expect("fake engine");
+    let engines = Engines::launch_with(&script, 2, true).expect("fake Stockfish");
+    if engines.fast.is_none() {
+        eprintln!("skipped: fewer than 4 cores");
+        return;
+    }
+    let searcher = Searcher::new(Arc::clone(reference.net()), Some(engines), Vec::new());
+    let settings = Settings {
+        white_rating: 1500,
+        black_rating: 1500,
+        source: RatingSource::Fide,
+        cadence: Cadence::Blitz,
+        base: None,
+        increment: None,
+        move_evals: false,
+        position_eval: PositionEval::Network,
+        deepening: false,
+        human_lines: false,
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let a = searcher
+        .search(&game, &settings, &Go::default(), &stop)
+        .expect("search")
+        .expect("an answer");
+    let got = a.values.expect("values");
+    assert_eq!(got.len(), values.len());
+    for c in a.candidates.expect("candidates") {
+        assert!(got.contains(&(c.clone(), 77)), "pass 2's value of {c}");
+    }
+}
+
+/// `stop` during Fast Search's shared pass 1 ends the search at once.
+#[cfg(unix)]
+#[test]
+fn stop_during_the_shared_pass1_ends_the_search_at_once() {
+    let Some(reference) = real_searcher() else {
+        return;
+    };
+    let game = common::game_of(&serde_json::json!({"root_fen": "startpos", "moves": ["e2e4"]}));
+    let values: Vec<(String, i32)> = game
+        .position()
+        .legal_moves()
+        .iter()
+        .map(|m| (m.uci(), 0))
+        .collect();
+    // This fake never answers a search of chosen moves before `stop`.
+    let (script, started) = fake_stockfish("fast-stop", &values);
+    let engines = Engines::launch_with(&script, 2, true).expect("fake Stockfish");
+    if engines.fast.is_none() {
+        eprintln!("skipped: fewer than 4 cores");
+        return;
+    }
+    let searcher = Searcher::new(Arc::clone(reference.net()), Some(engines), Vec::new());
+    let settings = Settings {
+        white_rating: 1500,
+        black_rating: 1500,
+        source: RatingSource::Fide,
+        cadence: Cadence::Blitz,
+        base: None,
+        increment: None,
+        move_evals: false,
+        position_eval: PositionEval::Network,
+        deepening: false,
+        human_lines: false,
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&stop);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let r = searcher.search(&game, &settings, &Go::default(), &flag);
+        let _ = tx.send(r.map(|a| a.is_some()).map_err(|e| e.to_string()));
+    });
+    let t0 = Instant::now();
+    while !started.exists() {
+        assert!(t0.elapsed() < Duration::from_secs(60), "no pass 1 started");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    stop.store(true, Ordering::SeqCst);
+    let answered = rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("the search still runs 3 s after stop")
+        .expect("search");
+    assert!(!answered, "an answer after stop");
 }
 
 /// The body in half precision stays close to the full one.

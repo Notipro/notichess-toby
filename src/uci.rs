@@ -579,7 +579,19 @@ fn load_net(
         DeviceChoice::Gpu if cfg!(target_os = "macos") => Device::Metal,
         DeviceChoice::Gpu => Device::Cuda,
     };
-    match Net::load_with(dir, device, threads, fast && device != Device::Cpu) {
+    // Half precision is measured on Metal only.
+    let half = fast && device == Device::Metal;
+    let net = match Net::load_with(dir, device, threads, half) {
+        Err(e) if half && !matches!(e, NetError::Runtime { .. }) => {
+            notes.push(format!(
+                "Toby 2: no half precision on this machine ({}), full precision",
+                hide_paths(&e.to_string(), &[&dir.to_string_lossy()])
+            ));
+            Net::load(dir, device, threads)
+        }
+        r => r,
+    };
+    match net {
         Err(NetError::Runtime { .. }) if choice == DeviceChoice::Gpu => {
             let what = if cfg!(target_os = "macos") {
                 "supported GPU"
@@ -853,7 +865,9 @@ impl Job {
             );
         }
         let mut shown = Shown::default();
-        searcher.warm(&self.game, &self.stop);
+        if self.valued() {
+            searcher.warm(&self.game, &self.stop);
+        }
         let provisional = self.provisional(searcher, &settings, &mut shown);
         match searcher.search(&self.game, &settings, &self.go, &self.stop) {
             Ok(Some(ans)) => self.answer(searcher, &settings, &mut shown, &ans),
@@ -868,6 +882,11 @@ impl Job {
         }
     }
 
+    /// The time allows Stockfish's values.
+    fn valued(&self) -> bool {
+        self.go.budget.is_none_or(|b| b >= VALUES_MIN_SECONDS)
+    }
+
     /// `t2_provisional`: B alone, shown at once (stage 1, final 0), only for a
     /// search with values, no clocks, Provisional Lines on. The display state
     /// the final block reads is left as it was.
@@ -877,8 +896,7 @@ impl Job {
         settings: &Settings,
         shown: &mut Shown,
     ) -> Option<Answer> {
-        let values = self.go.budget.is_none_or(|b| b >= VALUES_MIN_SECONDS);
-        if !(values
+        if !(self.valued()
             && searcher.engines().is_some()
             && self.opts.provisional
             && self.go.clock.is_none()

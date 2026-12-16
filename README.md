@@ -185,8 +185,9 @@ engine.
 `Fast Search` (this port's own option, off by default): the same answer sooner,
 with the network on a graphics card (on the processor it changes nothing).
 Stockfish's pass 1 is shared by up to 4 engines, pass 2 runs on up to 4 threads,
-the children start before pass 1 ends, and the network's body computes in half
-precision. The numbers differ a little from the Python engine's; their quality
+the children start before pass 1 ends, and on Metal the network's body computes
+in half precision (`toby level` then reads that body too: keep the option off
+for it). With fewer than 4 cores, Stockfish's passes stay the reference's. The numbers differ a little from the Python engine's; their quality
 does not ([docs/PERFORMANCE.md](docs/PERFORMANCE.md)).
 
 ### toby level
