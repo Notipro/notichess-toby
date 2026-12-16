@@ -56,6 +56,8 @@ const MAX_THREADS: usize = 64;
 const JOIN_GRACE: Duration = Duration::from_secs(5);
 /// Human Lines: the longest line, in moves, its first move included.
 const HUMAN_LINE_MOVES: usize = 10;
+/// Human Lines: said once no line can grow any more (no round comes after).
+const HUMAN_LINES_DONE: &str = "info string toby human lines done";
 static VERSION_WARNED: AtomicBool = AtomicBool::new(false);
 
 /// The frozen calibration and display lines of the level model, printed once
@@ -1007,7 +1009,7 @@ impl Job {
     /// network B's own move after it (`Searcher::human_moves`, every line in
     /// one batch), one move per line and per round, each round shown as
     /// `block` again (evaluations unchanged), up to `HUMAN_LINE_MOVES` or the
-    /// game's end. `stop` is read between two rounds.
+    /// game's end, then `HUMAN_LINES_DONE`. `stop` is read between two rounds.
     fn extend_lines(
         &self,
         searcher: &Searcher,
@@ -1028,6 +1030,7 @@ impl Job {
                 .cloned()
                 .collect();
             if heads.is_empty() {
+                self.out.line(HUMAN_LINES_DONE);
                 return;
             }
             let lines: Vec<Vec<String>> = heads.iter().map(|u| shown.line(u)).collect();

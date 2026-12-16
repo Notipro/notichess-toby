@@ -1540,7 +1540,9 @@ fn reply(
 ) -> Option<String> {
     let extra = ctx.inputs();
     let (fr, summ) = value_features(uci.len(), None, ctx.elo, &extra[..N_RATING]);
-    let (logp, _) = heads(net, tokens, index, entries, &fr, &summ).ok()?;
+    let (logp, _) = heads(net, tokens, index, entries, &fr, &summ)
+        .inspect_err(|e| eprintln!("Toby 2: human reply unavailable ({e})"))
+        .ok()?;
     most_probable(uci, &logp).map(str::to_string)
 }
 

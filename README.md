@@ -174,9 +174,12 @@ final block gives each evaluated move with network B's reply; Deepening gives
 its deepened moves the reply it searched with values. In `go infinite`, until
 `stop`, each line then grows by network B's own move (value inputs masked),
 one move per round up to 10 moves or the end of the game, and each round is
-sent again as a block with the same evaluations. In a game with a clock, the
-replies are computed within the move's time budget. Off, the output and the
-computations are those of the Python engine.
+sent again as a block with the same evaluations; then
+`info string toby human lines done` says that no line can grow any more. A
+`stop` during a round waits for the end of that round (under a second in
+general). In a game with a clock, the replies are computed within the move's
+time budget. Off, the output and the computations are those of the Python
+engine.
 
 ### toby level
 
