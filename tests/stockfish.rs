@@ -944,6 +944,7 @@ fn fake_engine_receives_the_exact_lines_and_cache_hits_do_not_touch_it() {
         &fake,
         &LaunchOptions {
             threads: 1,
+            hash_mb: None,
             cache: Some(cache),
         },
     );
