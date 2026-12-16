@@ -324,11 +324,9 @@ impl Options {
             "Provisional Lines" => self.provisional = is_true(value),
             "Deepening" => self.deepening = is_true(value),
             "Human Lines" => self.human_lines = is_true(value),
-            "Fast Search" => {
-                if is_true(value) != self.fast {
-                    self.fast = !self.fast;
-                    return Applied::Reload;
-                }
+            "Fast Search" if is_true(value) != self.fast => {
+                self.fast = !self.fast;
+                return Applied::Reload;
             }
             "UCI_ShowWDL" => self.show_wdl = is_true(value),
             "Rating Source" => {
