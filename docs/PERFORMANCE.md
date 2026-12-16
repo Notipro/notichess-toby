@@ -251,7 +251,8 @@ average.
 Tried and dropped: pass 1 shared by four engines (4 ms sooner, the same
 quality, 630 MB more), each candidate searched alone (its value is as good, the
 order of the candidates less), pass 2 on 6 threads (less accurate), tract's
-other matrix kernels on Metal (no faster), and any of this with the network on
+other matrix kernels on Metal (no faster), Human Lines' replies for the lines
+shown only (no faster), and any of this with the network on
 the processor (the network is the limit there, and takes the cores).
 
 ## The processor beside another engine

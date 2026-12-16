@@ -54,8 +54,6 @@ const MAX_THREADS: usize = 64;
 /// Longest wait for a search that was told to stop before the engine goes on
 /// without it (`join(timeout=3)` in the reference, plus the engine's own grace).
 const JOIN_GRACE: Duration = Duration::from_secs(5);
-/// Human Lines: replies computed beyond the lines shown (MultiPV).
-const SPARE_REPLIES: usize = 2;
 /// Human Lines: the longest line, in moves, its first move included.
 const HUMAN_LINE_MOVES: usize = 10;
 /// Human Lines: said once no line can grow any more (no round comes after).
@@ -420,9 +418,6 @@ impl Options {
             position_eval: self.position_eval,
             deepening: self.deepening,
             human_lines: self.human_lines,
-            human_replies: usize::try_from(self.multipv)
-                .unwrap_or(1)
-                .saturating_add(SPARE_REPLIES),
         }
     }
 
