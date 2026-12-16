@@ -1399,7 +1399,8 @@ fn fast_search_falls_back_to_the_reference_pass2() {
         .collect();
     let (script, _) = fake_stockfish("fast-dead", &values);
     let text = std::fs::read_to_string(&script).expect("fake engine");
-    let pass2 = "\"go nodes 250000 searchmoves\"*) set -- $line; shift 4; k=1; for m in \"$@\"; do \
+    let pass2 =
+        "\"go nodes 250000 searchmoves\"*) set -- $line; shift 4; k=1; for m in \"$@\"; do \
                  echo \"info depth 9 multipv $k score cp 77 nodes 2000 pv $m\"; k=$((k+1)); done; \
                  echo \"bestmove $1\";;\n    go*searchmoves*) exit 1;;";
     let i = text.find("go*searchmoves*)").expect("the pass 2 case");
