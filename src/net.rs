@@ -817,6 +817,12 @@ fn prepare_graph(
             eprintln!("{names:?}");
         }
         tract_metal::MetalTransform { gemm_impl }.transform(&mut typed)?;
+        let typed = typed.into_optimized()?;
+        let options = RunOptions {
+            skip_order_opt_ram: true,
+            ..options.clone()
+        };
+        return Ok(Box::new(Arc::new(TypedSimplePlan::build(typed, &options)?)));
     }
     runtime.prepare_with_options(typed, options)
 }
