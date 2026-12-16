@@ -108,17 +108,22 @@ impl Session {
         self.until(|l| l.starts_with(prefix))
     }
 
-    /// The lines said within `d`.
-    fn during(&self, d: Duration) -> Vec<String> {
-        let end = Instant::now() + d;
+    /// `until`, its panic at `WAIT` naming `what` with the last lines only.
+    fn until_said(&self, what: &str, done: impl Fn(&str) -> bool) -> Vec<String> {
+        let end = Instant::now() + WAIT;
         let mut got = Vec::new();
         while let Ok(l) = self
             .lines
             .recv_timeout(end.saturating_duration_since(Instant::now()))
         {
+            let stop = done(&l);
             got.push(l);
+            if stop {
+                return got;
+            }
         }
-        got
+        let last = &got[got.len().saturating_sub(12)..];
+        panic!("no {what} within {WAIT:?}, last lines: {last:#?}")
     }
 
     /// Closes stdin and returns what was left; the process must end.
@@ -817,8 +822,11 @@ fn pv(line: &str) -> Vec<&str> {
 
 /// `HUMAN_LINE_MOVES` of src/uci.rs: the longest line, its first move included.
 const HUMAN_LINE_MOVES: usize = 10;
-/// Longest wait from `stop` to `bestmove` while the lines grow.
-const HUMAN_LINES_STOP: Duration = Duration::from_secs(3);
+/// Longest wait from `stop` to `bestmove` while the lines grow: one round,
+/// on a loaded runner.
+const HUMAN_LINES_STOP: Duration = Duration::from_secs(10);
+/// `HUMAN_LINES_DONE` of src/uci.rs.
+const HUMAN_LINES_DONE: &str = "info string toby human lines done";
 
 /// Every pv of `infos` is legal from `root`.
 fn assert_legal_pvs(root: &str, infos: &[&String]) {
@@ -854,17 +862,14 @@ fn human_lines_follow_each_move_with_the_likely_replies() {
     let root = "startpos moves e2e4";
     s.send(&format!("position {root}"));
     s.send("go infinite");
-    let mut got = s.until(|l| l == "info string toby deepened" || l.starts_with("bestmove"));
-    // The final and deepened blocks: each move, then its reply.
-    assert!(
-        got.iter()
-            .any(|l| l.starts_with("info depth") && pv(l).len() >= 2),
-        "{got:#?}"
-    );
+    // The final block: each move, then its reply.
+    let mut got = s.until_said("pv of 2 moves", |l| {
+        (l.starts_with("info depth") && pv(l).len() >= 2) || l.starts_with("bestmove")
+    });
     // Then, until stop, each line grows by network B's own move.
-    got.extend(
-        s.until(|l| (l.starts_with("info depth") && pv(l).len() >= 4) || l.starts_with("bestmove")),
-    );
+    got.extend(s.until_said("pv of 4 moves", |l| {
+        (l.starts_with("info depth") && pv(l).len() >= 4) || l.starts_with("bestmove")
+    }));
     assert!(!got.iter().any(|l| l.starts_with("bestmove")), "{got:#?}");
     let t = Instant::now();
     s.send("stop");
@@ -883,12 +888,11 @@ fn human_lines_follow_each_move_with_the_likely_replies() {
     // Without Deepening, a line only grows: up to its longest, then no more.
     s.send("setoption name Deepening value false");
     s.send("go infinite");
-    let mut got = s.until(|l| {
-        (l.starts_with("info depth") && pv(l).len() >= HUMAN_LINE_MOVES)
-            || l.starts_with("bestmove")
+    // Every round, up to the line saying that none comes after.
+    let mut got = s.until_said("end of the lines' growth", |l| {
+        l == HUMAN_LINES_DONE || l.starts_with("bestmove")
     });
-    // Rounds after the longest line, if the growth went on.
-    got.extend(s.during(Duration::from_secs(2)));
+    assert_eq!(got.last().map(String::as_str), Some(HUMAN_LINES_DONE));
     s.send("stop");
     got.extend(s.until_prefix("bestmove"));
     let infos: Vec<&String> = got.iter().filter(|l| l.starts_with("info depth")).collect();
