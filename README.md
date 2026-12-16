@@ -172,7 +172,7 @@ of children too: the numbers do not depend on it.
 
 `Human Lines` (this port's own option, off by default): each line's `pv` is a
 sequence of human moves, the move then the most probable reply, and so on. The
-final block gives each evaluated move with network B's reply; Deepening gives
+final block gives each move it shows (MultiPV) with network B's reply; Deepening gives
 its deepened moves the reply it searched with values. In `go infinite`, until
 `stop`, each line then grows by network B's own move (value inputs masked),
 one move per round up to 10 moves or the end of the game, and each round is

@@ -175,6 +175,9 @@ pub struct Settings {
     /// Human Lines (the port's own option): each child's most probable reply
     /// is computed with its W/D/L, and Deepening keeps its nested answers.
     pub human_lines: bool,
+    /// Human Lines: how many of the most probable moves get a reply, the lines
+    /// the interface shows and a few more (the values may reorder them).
+    pub human_replies: usize,
 }
 
 /// What a `go` command sets (`time_budget`, `go_clock`, the mover's increment).
@@ -1534,7 +1537,7 @@ impl Drop for PrefetchRun {
 
 /// `Toby2Net.child_wdl` on the moves of `moves` that do not end the game:
 /// (W, D, L) of the root mover, batches of `CHILD_BATCH` on `threads` threads
-/// of the processor, and the thread count tract sees there; with `replies`
+/// of the processor, and the thread count tract sees there; for those in `replies`
 /// (Human Lines), B's most probable reply in each child too. `halt` is read
 /// before each batch (then `SearchError::Stopped`) and before each reply.
 fn children_wdl(
@@ -1542,7 +1545,7 @@ fn children_wdl(
     game: &Game,
     moves: &[String],
     ctx_child: &Context,
-    replies: bool,
+    replies: &[String],
     threads: usize,
     halt: &dyn Fn() -> bool,
 ) -> Result<ChildWdl, SearchError> {
@@ -1567,13 +1570,16 @@ fn children_wdl(
         let mut planes = Vec::with_capacity(n * encoding::PLANES * 64);
         // Human Lines: each child's legal moves and their policy entries.
         let mut kids = Vec::new();
-        for (_, m) in part {
+        for (u, m) in part {
             let mut child = game.clone();
             child.push(*m);
             let e = encoding::encode(&child, fmt);
-            if replies {
-                kids.push(reply_moves(&child, &e));
-            }
+            // One entry per position of the batch, None without a reply.
+            kids.push(if replies.contains(u) {
+                reply_moves(&child, &e)
+            } else {
+                None
+            });
             planes.extend(e.planes);
         }
         let tokens = net.body_on(&planes, &extra.repeat(n), n, threads)?;
@@ -1602,7 +1608,7 @@ fn spawn_children(
     game: &Game,
     ctx: &Context,
     moves: Vec<String>,
-    replies: bool,
+    replies: Vec<String>,
     threads: usize,
     stop: &Arc<AtomicBool>,
 ) -> Option<PrefetchRun> {
@@ -1620,7 +1626,8 @@ fn spawn_children(
         .spawn(move || {
             let t = Instant::now();
             let halt = || stop.load(Ordering::SeqCst) || own.load(Ordering::SeqCst);
-            let p = match children_wdl(&net, &game, &moves, &ctx.child(), replies, threads, &halt) {
+            let p = match children_wdl(&net, &game, &moves, &ctx.child(), &replies, threads, &halt)
+            {
                 Ok(d) => Prefetch {
                     got: d.wdl,
                     replies: d.replies,
@@ -1923,7 +1930,11 @@ impl Searcher {
         let ctx = context(game, settings, go);
         let children = wants_children(settings, go);
         let valued = go.budget.is_none_or(|b| b >= VALUES_MIN_SECONDS);
-        let replies = settings.human_lines;
+        let replies = if settings.human_lines {
+            settings.human_replies
+        } else {
+            0
+        };
         let (mut ans, prefetch) = match self.engines.as_ref().filter(|_| valued) {
             Some(eng) => match self.valued(eng, game, &ctx, children, replies, stop)? {
                 Some(r) => r,
@@ -1987,7 +1998,7 @@ impl Searcher {
         game: &Game,
         ctx: &Context,
         children: bool,
-        replies: bool,
+        replies: usize,
         stop: &Arc<AtomicBool>,
     ) -> Result<Option<Valued>, SearchError> {
         let t0 = Instant::now();
@@ -2035,7 +2046,7 @@ impl Searcher {
                             &game,
                             &ctx,
                             moves.clone(),
-                            replies,
+                            moves.iter().take(replies).cloned().collect(),
                             threads,
                             &job.stop,
                         )
@@ -2156,7 +2167,7 @@ impl Searcher {
         body: &Body,
         base: &Values,
         ctx: &Context,
-        replies: bool,
+        replies: usize,
         stop: &Arc<AtomicBool>,
         done: Vec<String>,
     ) -> Option<PrefetchRun> {
@@ -2184,9 +2195,10 @@ impl Searcher {
                     let (lp, _) = heads(&net, &tokens, 0, &enc.entries, &fr, &summ)?;
                     let extra_moves: Vec<&str> = best_valued(&base).into_iter().collect();
                     let mut moves = child_set(&enc.uci, &lp, &extra_moves);
+                    let replied: Vec<String> = moves.iter().take(replies).cloned().collect();
                     moves.retain(|m| !done.contains(m));
                     let halt = || stop.load(Ordering::SeqCst) || own.load(Ordering::SeqCst);
-                    children_wdl(&net, &game, &moves, &ctx.child(), replies, threads, &halt)
+                    children_wdl(&net, &game, &moves, &ctx.child(), &replied, threads, &halt)
                 };
                 let p = match run() {
                     Ok(done) => Prefetch {
@@ -2217,7 +2229,7 @@ impl Searcher {
         ans: &Answer,
         ctx: &Context,
         pre: Prefetch,
-        replies: bool,
+        replies: usize,
         stop: &AtomicBool,
     ) -> Result<Children, SearchError> {
         let values = ans
@@ -2236,7 +2248,7 @@ impl Searcher {
             game,
             &todo,
             &ctx.child(),
-            replies,
+            &moves[..moves.len().min(replies)],
             self.child_threads,
             &halt,
         )?;
@@ -2335,6 +2347,7 @@ impl Searcher {
         // move comes from the lines' growth (`human_moves`), for `b` only.
         let nested = Settings {
             human_lines: false,
+            human_replies: 0,
             ..settings.clone()
         };
         let stopped = || stop.load(Ordering::SeqCst);

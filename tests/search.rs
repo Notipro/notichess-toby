@@ -184,6 +184,7 @@ fn settings_of(case: &Value) -> Settings {
         deepening: opt(case, "Deepening").is_none_or(|v| v.eq_ignore_ascii_case("true")),
         // The port's own option: the reference has none.
         human_lines: false,
+        human_replies: usize::MAX,
     }
 }
 
@@ -782,6 +783,7 @@ fn stop_during_the_speculative_pass2_ends_the_search_at_once() {
         position_eval: PositionEval::Network,
         deepening: false,
         human_lines: false,
+        human_replies: usize::MAX,
     };
     let go = Go::default();
     // Stockfish's top 2 among B's top 3: the candidates are B's top 3.
@@ -1272,6 +1274,7 @@ fn child_batches_run_on_the_child_threads() {
         position_eval: PositionEval::Network,
         deepening: false,
         human_lines: false,
+        human_replies: usize::MAX,
     };
     let stop = Arc::new(AtomicBool::new(false));
     let answer = searcher
@@ -1330,6 +1333,7 @@ fn fast_search_values_every_move_and_stays_close() {
         position_eval: PositionEval::Toby2,
         deepening: false,
         human_lines: false,
+        human_replies: usize::MAX,
     };
     let game = |moves: &[&str]| {
         common::game_of(&serde_json::json!({"root_fen": "startpos", "moves": moves}))
@@ -1399,7 +1403,8 @@ fn fast_search_falls_back_to_the_reference_pass2() {
         .collect();
     let (script, _) = fake_stockfish("fast-dead", &values);
     let text = std::fs::read_to_string(&script).expect("fake engine");
-    let pass2 = "go nodes 250000 searchmoves*) set -- $line; shift 4; k=1; for m in \"$@\"; do \
+    let pass2 =
+        "\"go nodes 250000 searchmoves\"*) set -- $line; shift 4; k=1; for m in \"$@\"; do \
                  echo \"info depth 9 multipv $k score cp 77 nodes 2000 pv $m\"; k=$((k+1)); done; \
                  echo \"bestmove $1\";;\n    go*searchmoves*) exit 1;;";
     let i = text.find("go*searchmoves*)").expect("the pass 2 case");
@@ -1423,6 +1428,7 @@ fn fast_search_falls_back_to_the_reference_pass2() {
         position_eval: PositionEval::Network,
         deepening: false,
         human_lines: false,
+        human_replies: usize::MAX,
     };
     let stop = Arc::new(AtomicBool::new(false));
     let a = searcher
@@ -1469,6 +1475,7 @@ fn stop_during_the_fast_pass2_ends_the_search_at_once() {
         position_eval: PositionEval::Network,
         deepening: false,
         human_lines: false,
+        human_replies: usize::MAX,
     };
     let stop = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&stop);
@@ -1547,6 +1554,7 @@ fn human_lines_settings(white_rating: u32, black_rating: u32) -> Settings {
         position_eval: PositionEval::Toby2,
         deepening: false,
         human_lines: true,
+        human_replies: usize::MAX,
     }
 }
 
