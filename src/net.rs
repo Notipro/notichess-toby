@@ -26,6 +26,8 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tract_onnx::prelude::multithread::{multithread_tract_scope, Executor};
 use tract_onnx::prelude::*;
+use tract_onnx::tract_core::floats::FloatPrecisionTranslator;
+use tract_onnx::tract_core::transform::ModelTransform;
 
 use crate::encoding::{CONTEXT, PLANES};
 
@@ -223,6 +225,8 @@ pub struct Net {
     dir: PathBuf,
     /// B's threads on the processor, at most the machine's.
     threads: usize,
+    /// The body computes in half precision.
+    half: bool,
     /// The level model's plan options: B's pool (`run_options`).
     options: RunOptions,
     pools: Pools,
@@ -246,6 +250,17 @@ impl Net {
     /// most the machine's) for every pass not given its own count; a GPU
     /// ignores it.
     pub fn load(dir: &Path, device: Device, threads: usize) -> Result<Net, NetError> {
+        Net::load_with(dir, device, threads, false)
+    }
+
+    /// `load`, with the body in half precision when `half`: faster on a GPU,
+    /// a little off (docs/PERFORMANCE.md). Its inputs and outputs stay f32.
+    pub fn load_with(
+        dir: &Path,
+        device: Device,
+        threads: usize,
+        half: bool,
+    ) -> Result<Net, NetError> {
         let runtime = runtime(device, dir)?;
         let meta = read_meta(dir)?;
         check_sizes(&meta)?;
@@ -268,7 +283,8 @@ impl Net {
         let (f32_, i64_) = (DatumType::F32, DatumType::I64);
         // Without a pool of their own: each pass installs its pool (`run_on`).
         let load_graph = |file: &str, inputs: &[(&str, DatumType, String)]| {
-            prepare(dir, file, inputs, runtime, &RunOptions::default())
+            let half = half && file == BODY_FILE;
+            prepare(dir, file, inputs, runtime, &RunOptions::default(), half)
         };
         let body = load_graph(
             BODY_FILE,
@@ -305,6 +321,7 @@ impl Net {
             },
             dir: dir.to_path_buf(),
             threads,
+            half,
             options,
             pools,
             body,
@@ -323,6 +340,11 @@ impl Net {
     /// installs itself (B's own plans hold none: `on_threads`).
     pub(crate) fn run_options(&self) -> &RunOptions {
         &self.options
+    }
+
+    /// The body computes in half precision (`load_with`).
+    pub fn half(&self) -> bool {
+        self.half
     }
 
     /// B's threads on the processor (at most the machine's).
@@ -387,14 +409,21 @@ impl Net {
                 ),
             });
         };
-        let out = self.run_on(
-            &*self.body,
-            tvec![
-                tensor(&[batch, PLANES, 8, 8], planes)?,
-                tensor(&[batch, CONTEXT], extra)?,
-            ],
-            threads,
-        )?;
+        let mut planes = tensor(&[batch, PLANES, 8, 8], planes)?;
+        let mut extra = tensor(&[batch, CONTEXT], extra)?;
+        if self.half {
+            planes = to_half(planes)?;
+            extra = to_half(extra)?;
+        }
+        let mut out = self.run_on(&*self.body, tvec![planes, extra], threads)?;
+        if self.half {
+            out[0] = out[0]
+                .cast_to::<f32>()
+                .map(|c| c.into_owned().into_tvalue())
+                .map_err(|e| NetError::Run {
+                    reason: e.to_string(),
+                })?;
+        }
         let data = floats(&out, 0, out_len)?;
         Ok(Tokens {
             batch,
@@ -742,8 +771,9 @@ pub(crate) fn prepare(
     inputs: &[(&str, DatumType, String)],
     runtime: &dyn Runtime,
     options: &RunOptions,
+    half: bool,
 ) -> Result<Box<dyn Runnable>, NetError> {
-    prepare_graph(&dir.join(file), inputs, runtime, options).map_err(|e| NetError::Graph {
+    prepare_graph(&dir.join(file), inputs, runtime, options, half).map_err(|e| NetError::Graph {
         file: file.to_string(),
         reason: tract_reason(&e, dir),
     })
@@ -754,6 +784,7 @@ fn prepare_graph(
     inputs: &[(&str, DatumType, String)],
     runtime: &dyn Runtime,
     options: &RunOptions,
+    half: bool,
 ) -> TractResult<Box<dyn Runnable>> {
     let mut model = tract_onnx::onnx().model_for_path(path)?;
     let names: Vec<&str> = model
@@ -774,8 +805,21 @@ fn prepare_graph(
             .collect::<TractResult<TVec<TDim>>>()?;
         model = model.with_input_fact(ix, TypedFact::dt_shape(*dt, shape).into())?;
     }
-    let typed = model.into_typed()?.into_decluttered()?;
+    let mut typed = model.into_typed()?.into_decluttered()?;
+    if half {
+        FloatPrecisionTranslator::new(DatumType::F32, DatumType::F16).transform(&mut typed)?;
+        typed = typed.into_decluttered()?;
+    }
     runtime.prepare_with_options(typed, options)
+}
+
+/// `t` in half precision.
+fn to_half(t: TValue) -> Result<TValue, NetError> {
+    t.cast_to::<f16>()
+        .map(|c| c.into_owned().into_tvalue())
+        .map_err(|e| NetError::Input {
+            reason: e.to_string(),
+        })
 }
 
 pub(crate) fn tensor<T: Datum + Copy>(shape: &[usize], data: &[T]) -> Result<TValue, NetError> {
@@ -983,7 +1027,7 @@ mod tests {
             "tract no longer names the path: this test proves nothing: {raw}"
         );
         let rt = runtime(Device::Cpu, &dir).expect("cpu runtime");
-        let err = prepare(&dir, "missing.onnx", &[], rt, &RunOptions::default())
+        let err = prepare(&dir, "missing.onnx", &[], rt, &RunOptions::default(), false)
             .expect_err("no such graph");
         let text = err.to_string();
         let slashed = folder.replace('\\', "/");

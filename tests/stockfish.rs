@@ -175,7 +175,7 @@ fn replays_reference_transcripts() {
                         .iter()
                         .find_map(|l| l.strip_prefix("setoption name Threads value "))
                         .map_or(1, |v| v.parse().expect("Threads"));
-                    expect.extend(proto.launch_lines(threads).expect("launch"));
+                    expect.extend(proto.launch_lines(threads, None).expect("launch"));
                 }
                 let recorded: Vec<String> = sent.iter().filter(|l| *l != "uci").cloned().collect();
                 if rec["pass"].as_i64() == Some(1) {
@@ -249,7 +249,7 @@ fn builds_the_reference_commands() {
 fn plans_the_search_sequence_of_python_chess() {
     let mut p = fresh_protocol();
     assert_eq!(
-        p.launch_lines(1).unwrap(),
+        p.launch_lines(1, None).unwrap(),
         strings(&["setoption name Hash value 64"])
     );
     // First search: MultiPV changes, new game.
@@ -306,11 +306,24 @@ fn plans_the_search_sequence_of_python_chess() {
 fn threads_are_sent_only_when_not_the_default() {
     let mut p = fresh_protocol();
     assert_eq!(
-        p.launch_lines(4).unwrap(),
+        p.launch_lines(4, None).unwrap(),
         strings(&[
             "setoption name Threads value 4",
             "setoption name Hash value 256"
         ])
+    );
+    assert_eq!(
+        fresh_protocol().launch_lines(4, Some(32)).unwrap(),
+        strings(&[
+            "setoption name Threads value 4",
+            "setoption name Hash value 32"
+        ]),
+        "the hash asked for"
+    );
+    assert_eq!(
+        fresh_protocol().launch_lines(4, Some(16)).unwrap(),
+        strings(&["setoption name Threads value 4"]),
+        "the engine's own default is not sent"
     );
 }
 
@@ -648,6 +661,7 @@ fn real_stockfish_values_are_stable_and_cached() {
     let cache = Arc::new(SfCache::new(100));
     let opts = LaunchOptions {
         threads: 1,
+        hash_mb: None,
         cache: Some(cache.clone()),
     };
     let a = Stockfish::launch(&path, &opts).expect("launch");
@@ -935,6 +949,7 @@ fn fake_engine_receives_the_exact_lines_and_cache_hits_do_not_touch_it() {
         &fake,
         &LaunchOptions {
             threads: 1,
+            hash_mb: None,
             cache: Some(cache),
         },
     );

@@ -147,6 +147,7 @@ does not take, changes nothing.
 | `Move Evaluations` | combo | Toby 2 | Toby 2, Off |
 | `Position Evaluation` | combo | Toby 2 | Toby 2, Network |
 | `Human Lines` | check | false | the port's own, see below |
+| `Fast Search` | check | false | the port's own, see below |
 | `Human Blunder Check` | check | true | accepted, no effect |
 | `Base Time` | spin | 0 | 0 to 36000 (seconds) |
 | `Increment` | spin | -1 | -1 to 600 (seconds) |
@@ -166,7 +167,8 @@ so; an explicit `Metal` that fails is an error.
 
 `Network Threads`: at 0, network B runs on the cores left free by the engines,
 the usable cores minus 2 and at most 8 (never fewer than B's own threads: 2
-with 4 cores or more, else 1). A value above 0 is used as it is.
+with 4 cores or more, else 1). A value above 0 is used as it is, for the batches
+of children too: the numbers do not depend on it.
 
 `Human Lines` (this port's own option, off by default): each line's `pv` is a
 sequence of human moves, the move then the most probable reply, and so on. The
@@ -180,6 +182,13 @@ sent again as a block with the same evaluations; then
 general). In a game with a clock, the replies are computed within the move's
 time budget. Off, the output and the computations are those of the Python
 engine.
+
+`Fast Search` (this port's own option, off by default): the same answer sooner,
+with the network on a graphics card (on the processor it changes nothing).
+Stockfish's two passes run on up to 4 threads, the children start before pass 1 ends, and on Metal the network's body computes
+in half precision (`toby level` then reads that body too: keep the option off
+for it). With fewer than 4 cores, Stockfish's passes stay the reference's. The numbers differ a little from the Python engine's; their quality
+does not ([docs/PERFORMANCE.md](docs/PERFORMANCE.md)).
 
 ### toby level
 

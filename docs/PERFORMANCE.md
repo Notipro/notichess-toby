@@ -213,3 +213,51 @@ on the processor.
 | `benchmarks/mac-m4-parity-cpu.json`, `benchmarks/mac-m4-parity-metal.json` | Mac, parity with the reference |
 
 Each file holds the options, the per-position times and moves, and the summary.
+
+## Fast Search
+
+The option `Fast Search` (off by default, graphics card only) changes the
+search, so it is judged on quality, not on identity.
+
+**Speed**, MacBook Air M4, Metal, 30 to 50 positions of blitz games, runs
+alternated (the machine has no fan: single runs are not comparable).
+
+| Answer, median | Reference search | Fast Search |
+|---|---|---|
+| Toby alone | 0.29 to 0.31 s | 0.15 s |
+| Another Stockfish on 6 threads beside it | 0.57 s | 0.26 s |
+| Memory, Toby and its engines | 1,150 MB | 1,275 MB |
+
+**Stockfish's values**, 220 positions, against a search of 4 million nodes on
+every move and 3 million on the candidates. Error in expected score (points out
+of 100); the gap to the reference search with its 95 % interval.
+
+| | Reference search | Both passes on 4 threads |
+|---|---|---|
+| Time of both passes | 269 ms | 109 ms |
+| Error on the candidates | 1.65 | 1.67 (+0.02 +/- 0.14) |
+| Error weighted by the human probability | 1.65 | 1.63 (-0.03 +/- 0.13) |
+| Loss of the best valued move | 0.47 | 0.39 (-0.08 +/- 0.17) |
+
+The errors above 10 points stay rare (1.3 % of the candidates against 0.9 %).
+Several threads make a search vary a little from one run to the next.
+
+**The prediction of human moves**, 450 positions of blitz games (1500, 1900 and
+2200 on Lichess), two runs: the mean surprise on the move played goes from 1.4142
+to 1.4138 and 1.4141 (-0.0004 and -0.0001 +/- 0.0028), the most probable move is
+the same in 99.3 and 99.1 % of the positions, the probabilities move by 0.9 % on
+average.
+
+Tried and dropped: pass 1 shared by four engines (4 ms sooner, the same
+quality, 630 MB more), each candidate searched alone (its value is as good, the
+order of the candidates less), pass 2 on 6 threads (less accurate), tract's
+other matrix kernels on Metal (no faster), Human Lines' replies for the lines
+shown only (no faster), and any of this with the network on
+the processor (the network is the limit there, and takes the cores).
+
+## The processor beside another engine
+
+On the M4 (10 cores), with another Stockfish on 6 threads, three alternated runs
+of 20 positions: the child batches on 6 threads answer in 1.35 s on average,
+on 8 (the automatic count) in 1.76 s. An interface in that case sets
+`Network Threads`, which the child batches follow.

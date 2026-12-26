@@ -204,6 +204,10 @@ struct Options {
     position_eval: PositionEval,
     /// Human Lines (the port's own option, off: the reference's output).
     human_lines: bool,
+    /// Fast Search (the port's own option, off: the reference's search). It
+    /// acts with the network on a graphics card only: on the processor, the
+    /// network takes the cores Stockfish would share.
+    fast: bool,
     base: u32,
     increment: i32,
     /// Folder of the converted models (`WeightsFile`), empty: `TOBY_MODELS`.
@@ -285,6 +289,7 @@ impl Options {
             move_evals: true,
             position_eval: PositionEval::Toby2,
             human_lines: false,
+            fast: false,
             base: 0,
             increment: -1,
             weights: String::new(),
@@ -319,6 +324,10 @@ impl Options {
             "Provisional Lines" => self.provisional = is_true(value),
             "Deepening" => self.deepening = is_true(value),
             "Human Lines" => self.human_lines = is_true(value),
+            "Fast Search" if is_true(value) != self.fast => {
+                self.fast = !self.fast;
+                return Applied::Reload;
+            }
             "UCI_ShowWDL" => self.show_wdl = is_true(value),
             "Rating Source" => {
                 if let Some(s) = RatingSource::from_name(value) {
@@ -483,6 +492,7 @@ fn option_lines(default_display: Display) -> Vec<String> {
         combo("Move Evaluations", "Toby 2", &["Toby 2", "Off"]),
         combo("Position Evaluation", "Toby 2", &["Toby 2", "Network"]),
         "option name Human Lines type check default false".to_string(),
+        "option name Fast Search type check default false".to_string(),
         "option name Human Blunder Check type check default true".to_string(),
         "option name Base Time type spin default 0 min 0 max 36000".to_string(),
         "option name Increment type spin default -1 min -1 max 600".to_string(),
@@ -549,6 +559,7 @@ fn copy_engines(e: &Engines) -> Engines {
         main: Arc::clone(&e.main),
         spec: e.spec.clone(),
         spec3: e.spec3.clone(),
+        fast: e.fast.clone(),
     }
 }
 
@@ -557,6 +568,7 @@ fn load_net(
     dir: &Path,
     choice: DeviceChoice,
     threads: usize,
+    fast: bool,
     notes: &mut Vec<String>,
 ) -> (Result<Net, NetError>, Device) {
     let device = match choice {
@@ -565,7 +577,19 @@ fn load_net(
         DeviceChoice::Gpu if cfg!(target_os = "macos") => Device::Metal,
         DeviceChoice::Gpu => Device::Cuda,
     };
-    match Net::load(dir, device, threads) {
+    // Half precision is measured on Metal only.
+    let half = fast && device == Device::Metal;
+    let net = match Net::load_with(dir, device, threads, half) {
+        Err(e) if half && !matches!(e, NetError::Runtime { .. }) => {
+            notes.push(format!(
+                "Toby 2: no half precision on this machine ({}), full precision",
+                hide_paths(&e.to_string(), &[&dir.to_string_lossy()])
+            ));
+            Net::load(dir, device, threads)
+        }
+        r => r,
+    };
+    match net {
         Err(NetError::Runtime { .. }) if choice == DeviceChoice::Gpu => {
             let what = if cfg!(target_os = "macos") {
                 "supported GPU"
@@ -600,7 +624,10 @@ fn path_label(net: &Net, dir: &Path, device: Device) -> Vec<(String, String)> {
         ("source_model", source_model(dir)),
         ("runtime", "tract".to_string()),
         ("device", device.to_string()),
-        ("dtype", "fp32".to_string()),
+        (
+            "dtype",
+            if net.half() { "fp16" } else { "fp32" }.to_string(),
+        ),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_string(), v))
@@ -624,12 +651,14 @@ impl Loaded {
             )
         } else {
             let cpu = search::cpu_threads(opts.threads);
-            load_net(Path::new(&models), opts.device, cpu, &mut notes)
+            load_net(Path::new(&models), opts.device, cpu, opts.fast, &mut notes)
         };
+        // The device that answered, not the one asked for.
+        let fast = opts.fast && device != Device::Cpu;
         let engines = if sf_path.is_empty() {
             None
         } else {
-            match Engines::launch(Path::new(&sf_path), threads) {
+            match Engines::launch_with(Path::new(&sf_path), threads, fast) {
                 Ok(e) => {
                     // Said once per process, not at each reload.
                     if let Some(w) = e.main.version_warning() {
@@ -653,10 +682,11 @@ impl Loaded {
             Ok(net) => {
                 let label = path_label(&net, Path::new(&models), device);
                 let own = engines.as_ref().map(copy_engines);
-                (
-                    Some(Arc::new(Searcher::new(Arc::new(net), own, label))),
-                    None,
-                )
+                let mut searcher = Searcher::new(Arc::new(net), own, label);
+                if opts.threads > 0 {
+                    searcher = searcher.with_child_threads(opts.threads);
+                }
+                (Some(Arc::new(searcher)), None)
             }
             Err(e) => (None, Some(hide(e.to_string()))),
         };
@@ -834,6 +864,9 @@ impl Job {
             );
         }
         let mut shown = Shown::default();
+        if self.valued() {
+            searcher.warm(&self.game, &self.stop);
+        }
         let provisional = self.provisional(searcher, &settings, &mut shown);
         match searcher.search(&self.game, &settings, &self.go, &self.stop) {
             Ok(Some(ans)) => self.answer(searcher, &settings, &mut shown, &ans),
@@ -848,6 +881,11 @@ impl Job {
         }
     }
 
+    /// The time allows Stockfish's values.
+    fn valued(&self) -> bool {
+        self.go.budget.is_none_or(|b| b >= VALUES_MIN_SECONDS)
+    }
+
     /// `t2_provisional`: B alone, shown at once (stage 1, final 0), only for a
     /// search with values, no clocks, Provisional Lines on. The display state
     /// the final block reads is left as it was.
@@ -857,8 +895,7 @@ impl Job {
         settings: &Settings,
         shown: &mut Shown,
     ) -> Option<Answer> {
-        let values = self.go.budget.is_none_or(|b| b >= VALUES_MIN_SECONDS);
-        if !(values
+        if !(self.valued()
             && searcher.engines().is_some()
             && self.opts.provisional
             && self.go.clock.is_none()
