@@ -42,7 +42,7 @@ Yosha Iglesias agrees on its publication.
 
 ```sh
 # 1. The executable for your system (here macOS Apple Silicon)
-gh release download v0.1.0 --repo Notipro/notichess-toby --pattern notichess-toby-macos-aarch64
+gh release download v0.2.0 --repo Notipro/notichess-toby --pattern notichess-toby-macos-aarch64
 chmod +x notichess-toby-macos-aarch64
 
 # 2. The converted network, checked
